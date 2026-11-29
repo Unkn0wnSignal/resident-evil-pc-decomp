@@ -27,6 +27,11 @@ VSync=0
 ; 320x240, so the whole frame is drawn at InternalScale x that (the 3D models
 ; get smoothed edges), then box-filtered down to 320x240, so the models match
 ; the backgrounds instead of being sharper than them. See docs/POST_FX.md.
+; One-key PS1 look: Preset=PS1 turns Downsample and CRT (below) on, whatever
+; they are set to; leave it empty to use those two keys as written. Works best
+; with HdTextures=0 / no HD backgrounds, so the models and the 320x240 room
+; pictures share one resolution.
+Preset=
 ; 1 = box-downsample the finished frame to 320x240 (0 = off, draw as before)
 Downsample=0
 ; Internal render scale over 320x240: 1..8 (4 = 1280x960 before the downsample)
@@ -75,6 +80,23 @@ HdTextures=1
 ; and each model skin to HD/dump/<TREE>/<path>.png - the originals a
 ; replacement set is made from. Leave it off for normal play.
 DumpTextures=0
+
+[QoL]
+; Quality-of-life options. Yours to edit; the game never rewrites them.
+; 1 = skip the Capcom logo movie at start-up.
+SkipLogos=0
+; 1 = door animations skip themselves (otherwise hold a direction or the
+; cancel button to skip one by hand).
+AutoSkipDoors=0
+; 1 = F5 quick-saves and F7 quick-loads (keyboard only). It uses a slot of its
+; own (savedat100.dat), costs no ink ribbon and does not count as a save.
+; Works only while you are in control: not in menus, doors, cutscenes or while
+; being attacked.
+QuickSave=0
+; 1 = every outfit (Alt, PC, DC, Saturn) can be chosen from the start, without
+; the unlock having been earned. Only outfits whose model files are present
+; (see the asset migrator) are offered. Nothing is written to bonus.dat.
+UnlockAllCostumes=0
 
 [Debug]
 ; Master switch for the port-added debug features: F1 debug menu, F6

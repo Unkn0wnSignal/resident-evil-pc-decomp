@@ -216,7 +216,10 @@ int bonus_outfit_available(int character, int outfit)
     bonus_load();
     if (!bonus_outfit_exists(character, outfit)) return 0;
     if (outfit == BONUS_OUTFIT_DEFAULT) return 1;
-    if ((s_outfitUnlocked & (1 << outfit)) == 0) return 0;
+    // [QoL] UnlockAllCostumes: every outfit whose model file is present counts
+    // as earned. Nothing is written to bonus.dat, so turning the key off hides
+    // them again (a chosen outfit then falls back to the default).
+    if (!g_bQolUnlockAllCostumes && (s_outfitUnlocked & (1 << outfit)) == 0) return 0;
     return bonus_outfit_model(character, outfit, NULL);
 }
 

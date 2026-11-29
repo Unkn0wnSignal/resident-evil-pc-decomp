@@ -43,14 +43,19 @@ void logos_state(void)
 
     Task_sleep(3);
 
-    // if (g_bIsSoftwareRendering == FALSE) {
-        g_selectedFmvId = 23;
-        // g_CurrentFMVID = 23;
-        g_FmvCharacterId = 0;
-        g_main_state_flags |= MSF_FMV_REQUEST;
-    // } else {
-    //     QueueVideoPlayback(29, 0);
-    // }
+    // Port-added ([QoL] SkipLogos): leave out the Capcom logo movie (FMV 23)
+    // and go straight to the title. Everything above has already run, so the
+    // title state starts from the same state as after the movie.
+    if (!g_bQolSkipLogos) {
+        // if (g_bIsSoftwareRendering == FALSE) {
+            g_selectedFmvId = 23;
+            // g_CurrentFMVID = 23;
+            g_FmvCharacterId = 0;
+            g_main_state_flags |= MSF_FMV_REQUEST;
+        // } else {
+        //     QueueVideoPlayback(29, 0);
+        // }
+    }
 
     Task_sleep(1);
 

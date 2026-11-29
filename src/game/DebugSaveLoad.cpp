@@ -36,6 +36,7 @@
 #include "../Globals.h"
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
+#include "../platform/platform.h"     // plat_key_state (QuickSave_Update)
 #include "saturn/SaturnBattle.h"
 #include <cstdio>
 #include <cstring>
@@ -223,4 +224,98 @@ int DebugQuick_LoadSlot(int slot)
                slot + 1, g_saveFileName, fileSize, g_SelectedCharactedId,
                (g_main_state_flags & MSF_CHAR_VARIANT) ? 1 : 0);
     return 1;
+}
+
+// ============================================================================
+// [QoL] QuickSave - F5 saves, F7 loads, anywhere the player is in control.
+// ============================================================================
+// Port-added (config.ini [QoL] QuickSave=1). A thin front end on the slot
+// save/load above, which the F1 debug menu already drives: it needs no debug
+// features, and it uses a slot of its own (savedat100.dat) outside the 16 the
+// save screen lists, so it never overwrites or shows up among the real saves.
+//
+// Differences from a typewriter save:
+//   * it costs no ink ribbon and does not count towards the ending's save
+//     counter (the live counter is put back after the write);
+//   * the room script / enemy state is not part of the file, so a quick load
+//     re-enters the saved room the way any load does: enemies restart from the
+//     room's initial state, at the position and facing you saved in.
+// Keyboard only for now: F9 is already the soft reset, so F5/F7 are the pair.
+#define QUICKSAVE_SLOT          99      // -> savedat100.dat
+#define QUICKSAVE_TOAST_FRAMES  75
+#define QUICKSAVE_COOLDOWN      90
+
+static int         s_qsPrevF5 = 0;
+static int         s_qsPrevF7 = 0;
+static int         s_qsToast = 0;
+static int         s_qsCooldown = 0;
+static const char* s_qsToastText = "";
+
+// 1 when the quick slot holds something DebugQuick_LoadSlot would accept. The
+// load machine fades to black BEFORE it restores the file, so a refusal there
+// would strand a black screen: everything that can refuse is checked up front.
+static int QuickSave_FileUsable(void)
+{
+    char fileBuffer[DBG_SAVE_FILE_SIZE + 8];
+    char path[512];
+    sprintf(path, "%ssavedat%d.dat", GetSaveRoot(), QUICKSAVE_SLOT + 1);
+    const int fileSize = ReadSaveFile(path, fileBuffer);
+    if (fileSize < 0x200) return 0;
+    if (!g_bDcMode && (((unsigned char)fileBuffer[0x233] & 3) != DC_DIFFICULTY_STANDARD)) return 0;
+    return 1;
+}
+
+// The game's own "can the player open a menu right now" test (game_loop's
+// menu-button detection), plus no menu, door, death fade or debug overlay.
+static int QuickSave_PlayerFree(void)
+{
+    if (g_playerEntity.isBeingAttackedFlag != 0) return 0;
+    if ((g_message_flags & 0x100) == 0 || (g_message_flags & 0x40) == 0) return 0;
+    if ((g_main_state_flags & (MSF_MENU_ACTIVE | MSF_ROOM_TRANSITION | MSF_PLAYER_DEAD)) != 0) return 0;
+    if (g_openMenuFlag != 0 || g_loadSaveStateFlag != 0) return 0;
+    if (g_debugMenuOpen != 0 || g_debugOpenLoadScreenFlag != 0) return 0;
+    return 1;
+}
+
+// Called once per gameplay frame from game_loop. Draws the little confirmation
+// text too, so it has to run where the frame's sprites can still be queued.
+void QuickSave_Update(void)
+{
+    if (!g_bQolQuickSave) return;
+
+    const int f5 = (plat_key_state(VK_F5) & 0x8000) != 0;
+    const int f7 = (plat_key_state(VK_F7) & 0x8000) != 0;
+    const int f5Edge = f5 && !s_qsPrevF5;
+    const int f7Edge = f7 && !s_qsPrevF7;
+    s_qsPrevF5 = f5;
+    s_qsPrevF7 = f7;
+
+    if (s_qsCooldown > 0) s_qsCooldown--;
+
+    if (s_qsCooldown == 0 && (f5Edge || f7Edge) && QuickSave_PlayerFree()) {
+        if (f5Edge) {
+            const unsigned char counter = g_SavesCounter;
+            DebugQuick_SaveSlot(QUICKSAVE_SLOT);
+            g_SavesCounter = counter;
+            s_qsToastText = QuickSave_FileUsable() ? "QUICK SAVED" : "QUICK SAVE FAILED";
+            s_qsToast = QUICKSAVE_TOAST_FRAMES;
+            s_qsCooldown = 15;
+        } else if (QuickSave_FileUsable()) {
+            g_debugLoadSlot = QUICKSAVE_SLOT;
+            g_debugOpenLoadScreenFlag = 1;      // game_loop fades out, restores, restarts
+            s_qsToastText = "";
+            s_qsToast = 0;
+            s_qsCooldown = QUICKSAVE_COOLDOWN;
+        } else {
+            s_qsToastText = "NO QUICK SAVE";
+            s_qsToast = QUICKSAVE_TOAST_FRAMES;
+            s_qsCooldown = 15;
+        }
+    }
+
+    if (s_qsToast > 0) {
+        s_qsToast--;
+        sprintf(PRINT_TEXT_BUFFER, "%s", s_qsToastText);
+        PrintText8x8(8, 8, 0, 0);
+    }
 }
