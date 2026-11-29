@@ -61,6 +61,20 @@ const OwnedKey kGameKeys[] = {
     { "Game",   "BattleGame" },
     { "Game",   "WesternDifficulty" },
     { "Textures", "HdTextures" },
+    // EXTRAS page (GameOptions.cpp). Preset is written empty: the explicit
+    // Downsample / CRT keys below are the menu's, and a leftover Preset=PS1
+    // would force them back on at every start.
+    { "QoL",    "SkipIntros" },
+    { "QoL",    "AutoSkipDoors" },
+    { "QoL",    "QuickSave" },
+    { "QoL",    "UnlockAllCostumes" },
+    { "Video",  "Preset" },
+    { "Video",  "Downsample" },
+    { "Video",  "InternalScale" },
+    { "Video",  "CRT" },
+    { "Video",  "CRTScanlines" },
+    { "Video",  "CRTMask" },
+    { "Video",  "CRTCurvature" },
 };
 
 // -1 = not chosen in the menu: write what is running.
@@ -445,9 +459,10 @@ void ConfigFile_EnsureExists(void)
         "DumpTextures=0\n"
         "\n"
         "[QoL]\n"
-        "; Quality-of-life options. Yours to edit; the game never rewrites them.\n"
-        "; 1 = skip the Capcom logo movie at start-up.\n"
-        "SkipLogos=0\n"
+        "; Quality-of-life options. Set them in the title screen OPTIONS menu\n"
+        "; (written here when you leave it) or edit them by hand.\n"
+        "; 1 = skip the Capcom logo, the opening movie and PRESS ANY BUTTON.\n"
+        "SkipIntros=0\n"
         "; 1 = door animations skip themselves (otherwise hold a direction or\n"
         "; the cancel button to skip one by hand).\n"
         "AutoSkipDoors=0\n"
@@ -621,7 +636,9 @@ BOOL ConfigFile_Load(void)
     g_bWesternDifficultyOption = ReadInt(path, "Game", "WesternDifficulty", 0) != 0;
     // Port-added quality-of-life switches. Player-owned: read here, never
     // rewritten by ConfigFile_Save.
-    g_bQolSkipLogos         = ReadInt(path, "QoL", "SkipLogos",         0) != 0;
+    // SkipIntros used to be called SkipLogos (it only left out the Capcom logo).
+    g_bQolSkipIntros        = ReadInt(path, "QoL", "SkipIntros",
+                                      ReadInt(path, "QoL", "SkipLogos", 0)) != 0;
     g_bQolAutoSkipDoors     = ReadInt(path, "QoL", "AutoSkipDoors",     0) != 0;
     g_bQolQuickSave         = ReadInt(path, "QoL", "QuickSave",         0) != 0;
     g_bQolUnlockAllCostumes = ReadInt(path, "QoL", "UnlockAllCostumes", 0) != 0;
@@ -705,6 +722,17 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
         snprintf(game[6], sizeof(game[6]), "%d", g_bWesternDifficultyOption ? 1 : 0);
         snprintf(game[7], sizeof(game[7]), "%d",
                  s_hdTexturesPending >= 0 ? s_hdTexturesPending : (HdTextures_ReplaceEnabled() ? 1 : 0));
+        snprintf(game[8],  sizeof(game[8]),  "%d", g_bQolSkipIntros ? 1 : 0);
+        snprintf(game[9],  sizeof(game[9]),  "%d", g_bQolAutoSkipDoors ? 1 : 0);
+        snprintf(game[10], sizeof(game[10]), "%d", g_bQolQuickSave ? 1 : 0);
+        snprintf(game[11], sizeof(game[11]), "%d", g_bQolUnlockAllCostumes ? 1 : 0);
+        snprintf(game[12], sizeof(game[12]), "%s", "");
+        snprintf(game[13], sizeof(game[13]), "%d", g_iPostDownsample ? 1 : 0);
+        snprintf(game[14], sizeof(game[14]), "%d", g_iPostScale);
+        snprintf(game[15], sizeof(game[15]), "%d", g_iPostCrt ? 1 : 0);
+        snprintf(game[16], sizeof(game[16]), "%d", g_iCrtScanlines);
+        snprintf(game[17], sizeof(game[17]), "%d", g_iCrtMask);
+        snprintf(game[18], sizeof(game[18]), "%d", g_iCrtCurvature);
         for (int i = 0; i < kGameKeyCount; ++i) {
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }

@@ -1070,6 +1070,14 @@ void title_state(void)
         g_titleOptionsFading = 2;
         g_titleDemoTime = 0x708;
         g_titleSelectionId = TITLE_OPTIONS_ITEM;
+    } else if (g_bQolSkipIntros) {
+        // [QoL] SkipIntros: PRESS ANY BUTTON is pressed for the player. These
+        // are the writes the button press makes in update_title_options (mode 0,
+        // state 2); the cursor stays where init_title_screen put it (LOAD GAME
+        // when there are saves, NEW GAME otherwise), as after a real press.
+        g_titleMode = 1;
+        g_titleOptionsFading = 2;
+        g_titleDemoTime = 0x708;
     }
     s_titleResumeMenu = 0;
 
@@ -1083,7 +1091,10 @@ void title_state(void)
     setMenuScreenOffset(320, 240, 0, 0, 1);
     Task_sleep(1);
 
-    if (g_fmvPlayCount < 1) {
+    // [QoL] SkipIntros: leave out the opening movie as well as the Capcom logo
+    // (LogosScreen.cpp) and the PRESS ANY BUTTON screen (above). Nothing else reads g_fmvPlayCount, so the movie simply
+    // does not play and the menu comes up as it does after it.
+    if (g_fmvPlayCount < 1 && !g_bQolSkipIntros) {
         g_selectedFmvId = 0;
         g_fmvDataPointer = g_loadDataDestPointer;
         g_fmvPlayCount = 0x10;
