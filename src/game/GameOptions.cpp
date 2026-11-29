@@ -91,6 +91,7 @@ enum {
 static int s_page = PAGE_ROOT;
 static int s_cursor[PAGE_COUNT];
 static int s_done = 0;
+static int s_inGameMenu = 0;          // 1 = the in-game OPTIONS: no PS1-look rows, no restart
 static int s_confirmQuit = 0;         // EXIT GAME prompt: 0 off, 1 NO, 2 YES
 static int s_quitting = 0;          // EXIT GAME was confirmed
 static int s_wantTitle = 0;         // in game: BACK TO TITLE was confirmed
@@ -656,10 +657,73 @@ static void display_apply(void)
     plat_display_request_apply();
 }
 
+// ---------------------------------------------------------------------------
+// Restart bookkeeping shared by DISPLAY (PS1 look) and GAME (mode/region/HD).
+// ---------------------------------------------------------------------------
+static int s_fxInit = 0;
+static int s_fxDown0, s_fxScale0, s_fxCrt0;     // what this run started with
+
+// First visit to a page that edits them: nothing has been changed yet.
+static void fx_capture(void)
+{
+    if (s_fxInit) return;
+    s_fxInit = 1;
+    s_fxDown0 = g_iPostDownsample;
+    s_fxScale0 = g_iPostScale;
+    s_fxCrt0 = g_iPostCrt;
+}
+
+// The renderer builds its targets at start-up, so these three take a restart;
+// the CRT strengths are read every frame.
+static int fx_restart_needed(void)
+{
+    if (!s_fxInit) return 0;
+    if (g_iPostDownsample != s_fxDown0) return 1;
+    if (g_iPostCrt != s_fxCrt0) return 1;
+    if (g_iPostScale != s_fxScale0 && (g_iPostDownsample != 0 || g_iPostCrt != 0)) return 1;
+    return 0;
+}
+
+static int options_restart_pending(void)
+{
+    return (s_cfgMode != g_GameMode) || (s_cfgRegion != GetAssetVersion()) ||
+           (s_cfgHd != (HdTextures_ReplaceEnabled() ? 1 : 0)) || fx_restart_needed();
+}
+
+// Everything the new process reads has to be on disk before the restart is
+// asked for: the exit-time save does not write the mode or the region.
+static void options_restart_now(void)
+{
+    if (s_restarting) return;
+    ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
+    if (s_previewDirty) bonus_save();
+    s_restarting = 1;
+    opt_sfx(SFX_TITLE_TYPE02);
+    plat_request_restart();
+}
+
+// A 0..100 strength, stepped in tens, wrapping.
+static int fx_step_strength(int v, int d)
+{
+    v += d * 10;
+    if (v > 100) v = 0;
+    if (v < 0) v = 100;
+    return v;
+}
+
 static void page_display(unsigned int nav)
 {
     char buf[28];
+    char zbuf[16], sbuf[16], mbuf[16], cbuf[16];
+    if (s_restarting) nav = 0;
+    fx_capture();
     s_rowCount = 0;
+
+    // The PS1 look (docs/POST_FX.md) is edited from the title screen only: its
+    // settings are written when that menu is left, and a restart from in the
+    // middle of a game would lose it.
+    const int fx = s_inGameMenu ? 0 : 6;
+    const int restart = options_restart_pending();
 
     OptRow* r = opt_row("WINDOW MODE", "BORDERLESS FULLSCREEN, 4:3 PICTURE");
     opt_row_value(r, s_dispFull ? "FULLSCREEN" : "WINDOWED", 1);
@@ -672,8 +736,36 @@ static void page_display(unsigned int nav)
     r = opt_row("VSYNC", "WAIT FOR THE DISPLAY ON EVERY FRAME");
     opt_row_value(r, s_dispVsync ? "ON" : "OFF", 1);
 
+    if (fx) {
+        r = opt_row("PS1 DOWNSCALE", "BOX-FILTER THE FRAME TO 320X240. RESTART");
+        opt_row_value(r, g_iPostDownsample ? "ON" : "OFF", 1);
+        snprintf(zbuf, sizeof(zbuf), "%dX", g_iPostScale);
+        r = opt_row("INTERNAL SCALE", "RENDER SIZE BEFORE THE DOWNSCALE. RESTART");
+        opt_row_value(r, zbuf, 1);
+        r = opt_row("CRT FILTER", "SCANLINES, MASK, CURVATURE. NEEDS RESTART");
+        opt_row_value(r, g_iPostCrt ? "ON" : "OFF", 1);
+        snprintf(sbuf, sizeof(sbuf), "%d%%", g_iCrtScanlines);
+        r = opt_row("SCANLINES", "CRT SCANLINE STRENGTH");
+        opt_row_value(r, sbuf, 1);
+        snprintf(mbuf, sizeof(mbuf), "%d%%", g_iCrtMask);
+        r = opt_row("SHADOW MASK", "CRT RGB MASK STRENGTH");
+        opt_row_value(r, mbuf, 1);
+        snprintf(cbuf, sizeof(cbuf), "%d%%", g_iCrtCurvature);
+        r = opt_row("CURVATURE", "CRT SCREEN CURVE");
+        opt_row_value(r, cbuf, 1);
+    }
+
+    const int applyRow = 3 + fx;
+    const int restartRow = fx ? applyRow + 1 : -1;
+    const int backRow = (fx ? restartRow : applyRow) + 1;
+
     r = opt_row("APPLY", display_is_dirty() ? "APPLY THE CHANGES NOW" : "NOTHING TO APPLY");
     r->enabled = display_is_dirty();
+    if (fx) {
+        r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
+                                                 : "NOTHING NEEDS A RESTART");
+        r->enabled = restart;
+    }
     opt_row("BACK", "CHANGES ARE APPLIED WHEN YOU LEAVE");
 
     int* cursor = &s_cursor[PAGE_DISPLAY];
@@ -681,34 +773,51 @@ static void page_display(unsigned int nav)
 
     const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
     const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
-    switch (*cursor) {
-    case 0:
+    const int d = (step != 0) ? step : 1;
+    const int cur = *cursor;
+    if (cur == 0) {
         if (toggle) { s_dispFull = !s_dispFull; opt_sfx(SFX_TITLE_TYPE01); }
-        break;
-    case 1:
+    } else if (cur == 1) {
         if (toggle) {
-            const int d = (step != 0) ? step : 1;
             s_dispRes = (s_dispRes + s_resCount + d) % s_resCount;
             opt_sfx(SFX_TITLE_TYPE01);
         }
-        break;
-    case 2:
+    } else if (cur == 2) {
         if (toggle) { s_dispVsync = !s_dispVsync; opt_sfx(SFX_TITLE_TYPE01); }
-        break;
-    case 3:
+    } else if (fx && cur >= 3 && cur < 3 + fx) {
+        if (toggle) {
+            switch (cur - 3) {
+            case 0: g_iPostDownsample = g_iPostDownsample ? 0 : 1; break;
+            case 1:
+                g_iPostScale += d;
+                if (g_iPostScale > 8) g_iPostScale = 1;
+                if (g_iPostScale < 1) g_iPostScale = 8;
+                break;
+            case 2: g_iPostCrt = g_iPostCrt ? 0 : 1; break;
+            case 3: g_iCrtScanlines = fx_step_strength(g_iCrtScanlines, d); break;
+            case 4: g_iCrtMask      = fx_step_strength(g_iCrtMask, d);      break;
+            case 5: g_iCrtCurvature = fx_step_strength(g_iCrtCurvature, d); break;
+            }
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+    } else if (cur == applyRow) {
         if ((nav & NAV_CONFIRM) && display_is_dirty()) {
             display_apply();
             opt_sfx(SFX_TITLE_TYPE02);
         }
-        break;
-    case 4:
+    } else if (cur == restartRow) {
+        if (nav & NAV_CONFIRM) {
+            if (restart) { display_apply(); options_restart_now(); }
+            else opt_sfx(SFX_TITLE_CANCEL);
+        }
+    } else if (cur == backRow) {
         if (nav & NAV_CONFIRM) { display_apply(); opt_goto(PAGE_ROOT); return; }
-        break;
     }
-    if (nav & NAV_CANCEL) { display_apply(); opt_goto(PAGE_ROOT); return; }
+    if ((nav & NAV_CANCEL) && !s_restarting) { display_apply(); opt_goto(PAGE_ROOT); return; }
 
     opt_draw_frame("OPTIONS - DISPLAY");
     opt_draw_rows(*cursor, 288);
+    if (s_restarting) opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "RESTARTING...");
 }
 
 // ---------------------------------------------------------------------------
@@ -1023,8 +1132,8 @@ static void page_game(unsigned int nav)
     if (s_restarting) nav = 0;
 
     s_rowCount = 0;
-    const int restart = (s_cfgMode != g_GameMode) || (s_cfgRegion != GetAssetVersion()) ||
-                        (s_cfgHd != (HdTextures_ReplaceEnabled() ? 1 : 0));
+    fx_capture();
+    const int restart = options_restart_pending();
 
     OptRow* r = opt_row("GAME MODE", "WHICH RELEASE TO PLAY. NEEDS RESTART");
     opt_row_value(r, mode_label(s_cfgMode), 1);
@@ -1060,8 +1169,16 @@ static void page_game(unsigned int nav)
     r = opt_row("HD MODE", "HD BACKGROUNDS, TEXTURES AND FONTS. NEEDS RESTART");
     opt_row_value(r, s_cfgHd ? "ON" : "OFF", 1);
 
+    r = opt_row("SKIP INTROS", "LOGO, OPENING MOVIE, PRESS ANY BUTTON");
+    opt_row_value(r, g_bQolSkipIntros ? "ON" : "OFF", 1);
+    r = opt_row("SKIP DOORS (AUTO)", "DOOR ANIMATIONS SKIP THEMSELVES");
+    opt_row_value(r, g_bQolAutoSkipDoors ? "ON" : "OFF", 1);
+    r = opt_row("QUICK SAVE", "F5 SAVES, F7 LOADS. KEYBOARD ONLY");
+    opt_row_value(r, g_bQolQuickSave ? "ON" : "OFF", 1);
+
     r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
-                                             : "MODE, REGION AND HD MODE ARE UNCHANGED");
+                                             : "MODE, REGION, HD MODE AND LOOK UNCHANGED");
+    if (restart) opt_row_value(r, "NEEDED", 0);
     r->enabled = restart;
     opt_row("BACK", NULL);
 
@@ -1107,19 +1224,13 @@ static void page_game(unsigned int nav)
             ConfigFile_SetHdTextures(s_cfgHd);
             opt_sfx(SFX_TITLE_TYPE01);
             break;
-        case 8:
-            // Everything the new process reads has to be on disk before the
-            // restart is asked for: the exit-time save does not write the
-            // mode or the region (ConfigFile.h).
-            if ((nav & NAV_CONFIRM) && !s_restarting) {
-                ConfigFile_SaveGameSettings(s_cfgMode, s_cfgRegion);
-                if (s_previewDirty) bonus_save();
-                s_restarting = 1;
-                opt_sfx(SFX_TITLE_TYPE02);
-                plat_request_restart();
-            }
+        case 8:  g_bQolSkipIntros = !g_bQolSkipIntros;         opt_sfx(SFX_TITLE_TYPE01); break;
+        case 9:  g_bQolAutoSkipDoors = !g_bQolAutoSkipDoors;   opt_sfx(SFX_TITLE_TYPE01); break;
+        case 10: g_bQolQuickSave = !g_bQolQuickSave;           opt_sfx(SFX_TITLE_TYPE01); break;
+        case 11:
+            if ((nav & NAV_CONFIRM) && !s_restarting) options_restart_now();
             break;
-        case 9:
+        case 12:
             if (nav & NAV_CONFIRM) { opt_goto(PAGE_ROOT); return; }
             break;
         }
@@ -1128,11 +1239,7 @@ static void page_game(unsigned int nav)
 
     opt_draw_frame("OPTIONS - GAME");
     opt_draw_rows(*cursor, 288);
-    if (s_restarting) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "RESTARTING...");
-    } else if (restart) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "THIS CHANGE NEEDS A RESTART");
-    }
+    if (s_restarting) opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "RESTARTING...");
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,6 +1407,10 @@ static int outfit_choices(int character)
 static void page_bonus(unsigned int nav)
 {
     s_rowCount = 0;
+    // Row 0 is the switch; the characters and weapons below keep their own
+    // numbering as `vc` (cursor row minus one).
+    OptRow* top = opt_row("UNLOCK ALL COSTUMES", "EVERY INSTALLED OUTFIT, FROM THE START");
+    opt_row_value(top, g_bQolUnlockAllCostumes ? "ON" : "OFF", 1);
     for (int c = 0; c < BONUS_CHAR_COUNT; c++) {
         const int choices = outfit_choices(c);
         OptRow* r = opt_row(bonus_character_name(c), choices > 1 ? NULL
@@ -1318,15 +1429,21 @@ static void page_bonus(unsigned int nav)
 
     int* cursor = &s_cursor[PAGE_BONUS];
     opt_move_cursor(cursor, nav);
+    const int vc = *cursor - 1;
 
     const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
     const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
-    if (*cursor < BONUS_CHAR_COUNT) {
+    if (vc < 0) {
+        if (toggle) {
+            g_bQolUnlockAllCostumes = !g_bQolUnlockAllCostumes;
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+    } else if (vc < BONUS_CHAR_COUNT) {
         if (toggle && s_rows[*cursor].arrows) {
-            const int now = bonus_outfit_get(*cursor);
-            const int next = outfit_step(*cursor, now, step != 0 ? step : 1);
+            const int now = bonus_outfit_get(vc);
+            const int next = outfit_step(vc, now, step != 0 ? step : 1);
             if (next != now) {
-                bonus_outfit_set(*cursor, next);
+                bonus_outfit_set(vc, next);
                 s_previewDirty = 1;
                 opt_sfx(SFX_TITLE_TYPE01);
             }
@@ -1335,7 +1452,7 @@ static void page_bonus(unsigned int nav)
         }
     } else if (*cursor < backRow) {
         if (toggle) {
-            const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+            const int w = s_bonusWeapons[vc - BONUS_CHAR_COUNT];
             bonus_weapon_set_enabled(w, !bonus_weapon_enabled(w));
             s_previewDirty = 1;
             opt_sfx(SFX_TITLE_TYPE01);
@@ -1348,11 +1465,11 @@ static void page_bonus(unsigned int nav)
 
     // The model beside the list: the character the cursor is on, in the outfit
     // chosen for them. On a weapon row the last one shown stays.
-    if (*cursor < BONUS_CHAR_COUNT) {
-        preview_load(*cursor, bonus_outfit_get(*cursor), 0);
-    } else if (*cursor < backRow) {
+    if (vc >= 0 && vc < BONUS_CHAR_COUNT) {
+        preview_load(vc, bonus_outfit_get(vc), 0);
+    } else if (vc >= BONUS_CHAR_COUNT && *cursor < backRow) {
         // A weapon row: its owner, in their chosen outfit, aiming it.
-        const int w = s_bonusWeapons[*cursor - BONUS_CHAR_COUNT];
+        const int w = s_bonusWeapons[vc - BONUS_CHAR_COUNT];
         const int who = kWeaponOwner[w];
         preview_load(who, bonus_outfit_get(who), kWeaponItem[w]);
     } else if (!s_previewReady) {
@@ -1370,8 +1487,8 @@ static void page_bonus(unsigned int nav)
     if (s_previewChar >= 0) {
         const char* who = bonus_character_name(s_previewChar);
         const char* what = bonus_outfit_name(s_previewOutfit);
-        if (s_previewWeaponItem != 0 && *cursor >= BONUS_CHAR_COUNT && *cursor < backRow) {
-            what = bonus_weapon_name(s_bonusWeapons[*cursor - BONUS_CHAR_COUNT]);
+        if (s_previewWeaponItem != 0 && vc >= BONUS_CHAR_COUNT && *cursor < backRow) {
+            what = bonus_weapon_name(s_bonusWeapons[vc - BONUS_CHAR_COUNT]);
         }
         opt_text_centre(PREVIEW_CENTER_X - (int)strlen(who) * 4, 30, COL_NORMAL, "%s", who);
         opt_text_centre(PREVIEW_CENTER_X - (int)strlen(what) * 4, 202, COL_DISABLED, "%s", what);
@@ -1405,6 +1522,7 @@ void game_options_state(void)
     display_build_resolutions();
 
     s_page = PAGE_ROOT;
+    s_inGameMenu = 0;
     s_done = 0;
     s_confirmQuit = 0;
     s_capture = 0;
@@ -1489,6 +1607,7 @@ void ingame_options_menu(void)
     display_build_resolutions();
 
     s_page = PAGE_ROOT;
+    s_inGameMenu = 1;
     s_cursor[PAGE_ROOT] = 0;
     s_done = 0;
     s_confirmQuit = 0;

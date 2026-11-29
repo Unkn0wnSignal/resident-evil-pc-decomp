@@ -490,9 +490,9 @@ extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 
 // Port-added quality-of-life switches, read from [QoL] in config.ini (player
 // owned: never rewritten by the game). All default to off.
-extern bool          g_bQolSkipLogos;          // [QoL] SkipLogos          - no Capcom logo FMV at boot
+extern bool          g_bQolSkipIntros;          // [QoL] SkipIntros          - no Capcom logo / opening movie / PRESS ANY BUTTON at boot
 extern bool          g_bQolAutoSkipDoors;      // [QoL] AutoSkipDoors      - door animations skip themselves
-extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F9 loads the quick slot
+extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F7 loads the quick slot
 extern bool          g_bQolUnlockAllCostumes;  // [QoL] UnlockAllCostumes  - every outfit selectable from the start
 
 // Port-added: force the Saturn's Battle Game title item on, without having

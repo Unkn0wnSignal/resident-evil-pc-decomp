@@ -1,13 +1,21 @@
 # Quality-of-life options
 
 Port-added, no original address. All live in `config.ini` under `[QoL]` (plus
-`[Video] Preset`), are read at start-up, and are **never rewritten** by the
-game, so they are safe to edit by hand. Everything defaults to off: with the
-keys absent or `0` the game behaves exactly as before.
+`[Video] Preset`), are read at start-up and can be set in the game, in the
+**title screen OPTIONS menu** (not the in-game one): DISPLAY has the PS1 look,
+GAME has SKIP INTROS / SKIP DOORS (AUTO) / QUICK SAVE, BONUS has UNLOCK ALL
+COSTUMES at the top. Leaving the options menu writes them back to
+`config.ini` (and empties `Preset`, so the menu's explicit `Downsample` / `CRT`
+values win). They are still safe to edit by hand. Everything defaults to off:
+with the keys absent or `0` the game behaves exactly as before.
+
+DISPLAY's PS1 DOWNSCALE, INTERNAL SCALE and CRT FILTER need a restart
+(APPLY AND RESTART, there and on GAME); SCANLINES / SHADOW MASK / CURVATURE are
+live, in steps of 10. SKIP INTROS only matters at the next start.
 
 | Key | What it does | Where |
 |---|---|---|
-| `[QoL] SkipLogos=1` | Leaves out the Capcom logo movie (FMV 23) at boot and on the idle-title loop; `logos_state` goes straight to `title_state`. | `LogosScreen.cpp` |
+| `[QoL] SkipIntros=1` (was `SkipLogos`, still read) | Leaves out the three things before the menu: the Capcom logo movie (FMV 23; `logos_state` goes straight to `title_state`), the opening movie (FMV 0; `title_state` skips its request) and the PRESS ANY BUTTON screen (`title_state` opens in mode 1 / state 2, the same writes a button press makes). The cursor starts where it normally would: LOAD GAME when there are saves, NEW GAME otherwise. | `LogosScreen.cpp`, `TitleScreen.cpp` |
 | `[QoL] AutoSkipDoors=1` | Door animations skip themselves after the same 10-frame setup the manual skip waits for. Still holds while the room's HD pictures decode (`MarniHd_DeferredPending`), because the door is the load screen they decode behind. | `DoorSystem.cpp` (`DoorAnimLoopBody`) |
 | `[QoL] QuickSave=1` | **F5** quick-saves, **F7** quick-loads (keyboard only; F9 is the soft reset). Slot 100 (`savedat100.dat`) - outside the 16 the save screen lists. No ink ribbon, does not bump the save counter, only while the player is in control (the same gate `game_loop` uses to open a menu, and no door / death fade / debug overlay). Shows `QUICK SAVED` / `NO QUICK SAVE` top-left. | `DebugSaveLoad.cpp` (`QuickSave_Update`), called from `GameLoop.cpp` |
 | `[QoL] UnlockAllCostumes=1` | Every outfit whose model file is present is selectable on OPTIONS > BONUS. Nothing is written to `bonus.dat`; turning it off hides them again. | `Bonus.cpp` (`bonus_outfit_available`) |

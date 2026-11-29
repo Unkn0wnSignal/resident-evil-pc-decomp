@@ -27,6 +27,8 @@ VSync=0
 ; 320x240, so the whole frame is drawn at InternalScale x that (the 3D models
 ; get smoothed edges), then box-filtered down to 320x240, so the models match
 ; the backgrounds instead of being sharper than them. See docs/POST_FX.md.
+; OPTIONS > DISPLAY on the title screen edits all of these; leaving the
+; options menu rewrites this section and empties Preset.
 ; One-key PS1 look: Preset=PS1 turns Downsample and CRT (below) on, whatever
 ; they are set to; leave it empty to use those two keys as written. Works best
 ; with HdTextures=0 / no HD backgrounds, so the models and the 320x240 room
@@ -82,9 +84,11 @@ HdTextures=1
 DumpTextures=0
 
 [QoL]
-; Quality-of-life options. Yours to edit; the game never rewrites them.
-; 1 = skip the Capcom logo movie at start-up.
-SkipLogos=0
+; Quality-of-life options. Set them in the title screen OPTIONS menu (GAME
+; and BONUS pages; written here when you leave it) or edit them by hand.
+; 1 = skip the Capcom logo, the opening movie and PRESS ANY BUTTON: the game
+; starts on the NEW GAME / LOAD GAME menu.
+SkipIntros=0
 ; 1 = door animations skip themselves (otherwise hold a direction or the
 ; cancel button to skip one by hand).
 AutoSkipDoors=0

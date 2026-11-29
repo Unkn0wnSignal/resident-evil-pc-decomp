@@ -43,10 +43,10 @@ void logos_state(void)
 
     Task_sleep(3);
 
-    // Port-added ([QoL] SkipLogos): leave out the Capcom logo movie (FMV 23)
+    // Port-added ([QoL] SkipIntros): leave out the Capcom logo movie (FMV 23)
     // and go straight to the title. Everything above has already run, so the
     // title state starts from the same state as after the movie.
-    if (!g_bQolSkipLogos) {
+    if (!g_bQolSkipIntros) {
         // if (g_bIsSoftwareRendering == FALSE) {
             g_selectedFmvId = 23;
             // g_CurrentFMVID = 23;
