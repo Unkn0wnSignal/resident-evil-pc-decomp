@@ -260,6 +260,9 @@ LAB_00480d7c:
                     }
                 }
 
+                // [QoL] QuickSave: F5 saves, F7 loads. Off unless config.ini asks.
+                QuickSave_Update();
+
                 // Debug: F1 opens the interactive debug menu overlay. While it
                 // reports open, gameplay is paused underneath: skip
                 // update_entities below, and the pad is blanked for this

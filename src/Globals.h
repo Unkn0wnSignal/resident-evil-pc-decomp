@@ -488,6 +488,13 @@ extern bool          g_bPs1FmvSubtitles;      // [Game] Ps1FmvSubtitles
 // and DMF/DME. Off by default, so the original's masks are what ship.
 extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 
+// Port-added quality-of-life switches, read from [QoL] in config.ini (player
+// owned: never rewritten by the game). All default to off.
+extern bool          g_bQolSkipLogos;          // [QoL] SkipLogos          - no Capcom logo FMV at boot
+extern bool          g_bQolAutoSkipDoors;      // [QoL] AutoSkipDoors      - door animations skip themselves
+extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F9 loads the quick slot
+extern bool          g_bQolUnlockAllCostumes;  // [QoL] UnlockAllCostumes  - every outfit selectable from the start
+
 // Port-added: force the Saturn's Battle Game title item on, without having
 // cleared a game first. The Saturn gates that item on one flag - save byte 0xBF,
 // raised by any ending (ENDING.PRG 0x0602DC28) or by the port-2 X+Y+Z+Start
@@ -786,6 +793,7 @@ int debug_menu_overlay(void);                     // DebugMenu.cpp - F1 overlay;
 void DebugRoomChange_ApplyPendingPlacement(void); // DebugMenu.cpp - post room_transition_load placement
 extern int           g_debugLoadSlot;             // quick access load: selected slot index (0-7)
 void DebugQuick_SaveSlot(int slot);               // DebugSaveLoad.cpp - write a full save to savedat<slot+1>.dat
+void QuickSave_Update(void);                     // DebugSaveLoad.cpp - [QoL] QuickSave: F5 save / F7 load, once per gameplay frame
 int  DebugQuick_LoadSlot(int slot);               // DebugSaveLoad.cpp - restore savedat<slot+1>.dat and arm the continue path; 0 = refused
 
 // Room interaction state (0x00be9616-0x00be9618, adjacent to g_eventItemUsedFlag)

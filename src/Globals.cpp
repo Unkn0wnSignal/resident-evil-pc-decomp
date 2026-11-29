@@ -2031,6 +2031,11 @@ int            g_DcDifficulty = DC_DIFFICULTY_STANDARD;
 bool           g_bPs1EndingCredits = false;
 bool           g_bPs1FmvSubtitles = false;
 bool           g_bSkipUnskippableFmv = false;
+// Port-added quality-of-life switches ([QoL] in config.ini). All off by default.
+bool           g_bQolSkipLogos = false;
+bool           g_bQolAutoSkipDoors = false;
+bool           g_bQolQuickSave = false;
+bool           g_bQolUnlockAllCostumes = false;
 bool           g_bSaturnBattleGame = false;
 bool           g_bWesternDifficultyOption = false;
 

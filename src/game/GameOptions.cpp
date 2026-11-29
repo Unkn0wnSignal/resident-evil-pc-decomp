@@ -70,6 +70,10 @@ extern void SetLightMatrix(MATRIX* m);
 #define NAV_RIGHT        0x08
 #define NAV_CONFIRM      0x10
 #define NAV_CANCEL       0x20
+// The chord that opens the in-game menu (SELECT: raw 0x900 = menu + bit 8). Pressed
+// again it closes the whole menu from any page, so the way out is the way in.
+#define NAV_CLOSE        0x40
+#define OPT_PAD_OPEN_CHORD 0x0900
 #define NAV_DIRECTIONS   (NAV_UP | NAV_DOWN | NAV_LEFT | NAV_RIGHT)
 
 enum {
@@ -309,6 +313,7 @@ static unsigned int opt_nav_held(void)
     if (pad & OPT_PAD_RIGHT)   held |= NAV_RIGHT;
     if (pad & OPT_PAD_CONFIRM) held |= NAV_CONFIRM;
     if (pad & OPT_PAD_CANCEL)  held |= NAV_CANCEL;
+    if ((pad & OPT_PAD_OPEN_CHORD) == OPT_PAD_OPEN_CHORD) held |= NAV_CLOSE;
 
     if (plat_key_state(VK_UP)     & 0x8000) held |= NAV_UP;
     if (plat_key_state(VK_DOWN)   & 0x8000) held |= NAV_DOWN;
@@ -1502,7 +1507,15 @@ void ingame_options_menu(void)
     }
 
     while (!s_done && g_resetGameFlag == 0) {
-        const unsigned int nav = opt_nav_read();
+        unsigned int nav = opt_nav_read();
+        // SELECT again closes the menu from wherever the player is in it - but
+        // not while a key is being captured (SELECT may be what they bind) or
+        // while the YES/NO prompt is up.
+        if ((nav & NAV_CLOSE) != 0 && s_capture == 0 && s_confirmQuit == 0) {
+            s_done = 1;
+            opt_sfx(SFX_TITLE_CANCEL);
+        }
+        nav &= ~(unsigned int)NAV_CLOSE;
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav);       break;
         case PAGE_INPUT:   page_input(nav);         break;

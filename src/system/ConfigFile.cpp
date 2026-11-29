@@ -444,6 +444,23 @@ void ConfigFile_EnsureExists(void)
         "; normal play.\n"
         "DumpTextures=0\n"
         "\n"
+        "[QoL]\n"
+        "; Quality-of-life options. Yours to edit; the game never rewrites them.\n"
+        "; 1 = skip the Capcom logo movie at start-up.\n"
+        "SkipLogos=0\n"
+        "; 1 = door animations skip themselves (otherwise hold a direction or\n"
+        "; the cancel button to skip one by hand).\n"
+        "AutoSkipDoors=0\n"
+        "; 1 = F5 quick-saves and F7 quick-loads (keyboard only). It uses a slot of\n"
+        "; its own (savedat100.dat), costs no ink ribbon and does not count as a\n"
+        "; save. Works only while you are in control: not in menus, doors,\n"
+        "; cutscenes or while being attacked.\n"
+        "QuickSave=0\n"
+        "; 1 = every outfit (RE1, Alt, PC, DC, Saturn) can be chosen from the\n"
+        "; start, without the unlock having been earned. Nothing is written to\n"
+        "; bonus.dat, so turning this off hides them again.\n"
+        "UnlockAllCostumes=0\n"
+        "\n"
         "[Debug]\n"
         "; Master switch for the port-added debug features: F1 debug menu, F6\n"
         "; texture viewer, F8 collision overlay. 0 = off, 1 = on.\n"
@@ -507,6 +524,18 @@ BOOL ConfigFile_Load(void)
     g_iCrtScanlines   = ReadInt(path, "Video", "CRTScanlines",  g_iCrtScanlines);
     g_iCrtMask        = ReadInt(path, "Video", "CRTMask",       g_iCrtMask);
     g_iCrtCurvature   = ReadInt(path, "Video", "CRTCurvature",  g_iCrtCurvature);
+    // [Video] Preset=PS1: the look of a PS1 emulator with box downscaling and a
+    // CRT shader, in one key. It switches Downsample and CRT on whatever those
+    // two keys say; the scale and the CRT strengths stay the player's.
+    {
+        char preset[16] = "";
+        if (ReadValue(path, "Video", "Preset", preset, sizeof(preset)) &&
+            (preset[0] == 'P' || preset[0] == 'p') && (preset[1] == 'S' || preset[1] == 's') &&
+            preset[2] == '1' && preset[3] == '\0') {
+            g_iPostDownsample = 1;
+            g_iPostCrt = 1;
+        }
+    }
     if (g_iPostScale < 1) g_iPostScale = 1;
     if (g_iPostScale > 8) g_iPostScale = 8;
     if (g_iCrtScanlines < 0) g_iCrtScanlines = 0;  if (g_iCrtScanlines > 100) g_iCrtScanlines = 100;
@@ -590,6 +619,12 @@ BOOL ConfigFile_Load(void)
     g_bSaturnBattleGame = ReadInt(path, "Game", "BattleGame", 0) != 0;
     // Western difficulty for the PC release and the DC (not TRAINING); the USA Saturn forces it.
     g_bWesternDifficultyOption = ReadInt(path, "Game", "WesternDifficulty", 0) != 0;
+    // Port-added quality-of-life switches. Player-owned: read here, never
+    // rewritten by ConfigFile_Save.
+    g_bQolSkipLogos         = ReadInt(path, "QoL", "SkipLogos",         0) != 0;
+    g_bQolAutoSkipDoors     = ReadInt(path, "QoL", "AutoSkipDoors",     0) != 0;
+    g_bQolQuickSave         = ReadInt(path, "QoL", "QuickSave",         0) != 0;
+    g_bQolUnlockAllCostumes = ReadInt(path, "QoL", "UnlockAllCostumes", 0) != 0;
     // Port-added: high-resolution texture replacement and the dump that feeds
     // it (system/HdTextures.h).
     HdTextures_Configure(ReadInt(path, "Textures", "HdTextures", 1) != 0,

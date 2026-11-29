@@ -1220,9 +1220,11 @@ static void DoorAnimLoopBody(int& holdCounter)
         }
 
         // Holding any d-pad/circle button skips the animation (after frame 10).
-        // Port-only: not while the new room's HD pictures are still decoding -
-        // the door is the load screen they decode behind.
-        if (((g_PlayerPadHeld & 0xC0) != 0) && (g_doorFrameCount > 10) &&
+        // Port-only: [QoL] AutoSkipDoors does the same without the button, and
+        // not while the new room's HD pictures are still decoding - the door
+        // is the load screen they decode behind.
+        if ((g_bQolAutoSkipDoors || ((g_PlayerPadHeld & 0xC0) != 0)) &&
+            (g_doorFrameCount > 10) &&
             !MarniHd_DeferredPending()) {
             g_SpriteAsyncFlag = 1;
             g_doorState = 0;
