@@ -57,6 +57,12 @@ BOOL g_bFullScreen = FALSE;
 // Blocking on a vblank instead makes the display, not the limiter, set the
 // tick rate - see the note on MarniDX::Present.
 BOOL g_bVSync = FALSE;
+int  g_iPostDownsample = 0;
+int  g_iPostScale      = 4;
+int  g_iPostCrt        = 0;
+int  g_iCrtScanlines   = 60;
+int  g_iCrtMask        = 30;
+int  g_iCrtCurvature   = 0;
 // 0x004d642c
 int g_dwBitDepth = 16;
 // 0x004d6430

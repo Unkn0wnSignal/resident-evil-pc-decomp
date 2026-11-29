@@ -26,6 +26,11 @@
 
 #define MARNI_MAX_TEXTURES 2048
 
+// config.ini [Video] (Globals.cpp) - declared here so this file needs no more
+// of Globals.h than it already gets.
+extern int g_iPostDownsample, g_iPostScale, g_iPostCrt;
+extern int g_iCrtScanlines, g_iCrtMask, g_iCrtCurvature;
+
 // ---------------------------------------------------------------------------
 // Backend state
 // ---------------------------------------------------------------------------
@@ -42,17 +47,50 @@ struct MarniDX::Impl {
     bool aspectLock = true;
     int  viewX = 0, viewY = 0, viewW = 0, viewH = 0;
 
+    // Post-processing (docs/POST_FX.md). When `post` is set the game draws into
+    // sceneFbo, a fixed 4:3 target of renderW x renderH, and the view the game
+    // sees (viewW/viewH, GetBackBufferSize) is that target. The 4:3 rectangle
+    // on the window it ends up in is dst* (origin top-left).
+    bool   post = false;
+    bool   downsample = false;
+    bool   crt = false;
+    int    scale = 1;
+    int    renderW = 0, renderH = 0;
+    int    dstX = 0, dstY = 0, dstW = 0, dstH = 0;
+    GLuint sceneFbo = 0, sceneTex = 0, sceneDepth = 0;
+    GLuint nativeFbo = 0, nativeTex = 0;
+    GLuint postVao = 0, boxProg = 0, finalProg = 0;
+    GLint  uBoxSrc = -1, uBoxScale = -1;
+    GLint  uFinSrc = -1, uFinSrcSize = -1, uFinOutSize = -1, uFinFx = -1, uFinCrt = -1;
+
     void UpdateView() {
-        viewX = 0; viewY = 0; viewW = width; viewH = height;
+        dstX = 0; dstY = 0; dstW = width; dstH = height;
         if (aspectLock && width > 0 && height > 0) {
             if (width * 3 > height * 4) {
-                viewW = height * 4 / 3;
-                viewX = (width - viewW) / 2;
+                dstW = height * 4 / 3;
+                dstX = (width - dstW) / 2;
             } else if (width * 3 < height * 4) {
-                viewH = width * 3 / 4;
-                viewY = (height - viewH) / 2;
+                dstH = width * 3 / 4;
+                dstY = (height - dstH) / 2;
             }
         }
+        if (post) {
+            viewX = 0; viewY = 0; viewW = renderW; viewH = renderH;
+        } else {
+            viewX = dstX; viewY = dstY; viewW = dstW; viewH = dstH;
+        }
+    }
+
+    void ReleasePost() {
+        if (sceneFbo)   { glDeleteFramebuffers(1, &sceneFbo);   sceneFbo = 0; }
+        if (nativeFbo)  { glDeleteFramebuffers(1, &nativeFbo);  nativeFbo = 0; }
+        if (sceneTex)   { glDeleteTextures(1, &sceneTex);       sceneTex = 0; }
+        if (sceneDepth) { glDeleteTextures(1, &sceneDepth);     sceneDepth = 0; }
+        if (nativeTex)  { glDeleteTextures(1, &nativeTex);      nativeTex = 0; }
+        if (postVao)    { glDeleteVertexArrays(1, &postVao);    postVao = 0; }
+        if (boxProg)    { glDeleteProgram(boxProg);             boxProg = 0; }
+        if (finalProg)  { glDeleteProgram(finalProg);           finalProg = 0; }
+        post = false;
     }
 
     GLuint program = 0;
@@ -85,6 +123,7 @@ struct MarniDX::Impl {
         if (vbo) { glDeleteBuffers(1, &vbo); vbo = 0; }
         if (vao) { glDeleteVertexArrays(1, &vao); vao = 0; }
         if (program) { glDeleteProgram(program); program = 0; }
+        ReleasePost();
         whiteHandle = MARNI_NULL_HANDLE;
         fontHandle  = MARNI_NULL_HANDLE;
     }
@@ -203,6 +242,213 @@ static bool BuildPipeline(MarniDX::Impl* p)
 
     glBindVertexArray(0);
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Post-processing: scene target -> box downsample -> CRT / sharp upscale
+// ---------------------------------------------------------------------------
+
+static const char* kPostVS = R"GLSL(#version 330 core
+out vec2 vUV;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    vUV = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+// Exact box filter: every output pixel is the mean of a uScale x uScale block.
+static const char* kBoxFS = R"GLSL(#version 330 core
+in vec2 vUV;
+out vec4 oCol;
+uniform sampler2D uSrc;
+uniform int uScale;
+void main() {
+    ivec2 base = ivec2(gl_FragCoord.xy) * uScale;
+    vec4 acc = vec4(0.0);
+    for (int y = 0; y < uScale; ++y)
+        for (int x = 0; x < uScale; ++x)
+            acc += texelFetch(uSrc, base + ivec2(x, y), 0);
+    oCol = acc / float(uScale * uScale);
+}
+)GLSL";
+
+// Sharp-bilinear upscale of the low-res picture, plus the optional CRT look.
+// Scanlines follow the 240-line grid whatever the source texture's size.
+static const char* kFinalFS = R"GLSL(#version 330 core
+in vec2 vUV;
+out vec4 oCol;
+uniform sampler2D uSrc;
+uniform vec2  uSrcSize;   // texels in uSrc
+uniform vec2  uOutSize;   // output rectangle, pixels
+uniform vec3  uFx;        // scanlines, mask, curvature (0..1)
+uniform float uCrt;       // 0 = plain sharp upscale
+void main() {
+    vec2 uv = vUV;
+    if (uCrt > 0.5 && uFx.z > 0.0) {
+        vec2 cc = uv * 2.0 - 1.0;
+        cc *= 1.0 + uFx.z * 0.12 * vec2(cc.y * cc.y, cc.x * cc.x);
+        uv = cc * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            oCol = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+    }
+    vec2 texel = uv * uSrcSize;
+    vec2 fl = floor(texel);
+    vec2 sc = max(uOutSize / uSrcSize, vec2(1.0));
+    vec2 range = 0.5 - 0.5 / sc;
+    vec2 cd = (texel - fl) - 0.5;
+    vec2 f = (cd - clamp(cd, -range, range)) * sc + 0.5;
+    vec3 col = texture(uSrc, (fl + f) / uSrcSize).rgb;
+    if (uCrt > 0.5) {
+        float d = abs(fract(uv.y * 240.0) - 0.5) * 2.0;
+        col *= (1.0 - uFx.x * d * d) / (1.0 - uFx.x / 3.0);
+        int c = int(mod(floor(gl_FragCoord.x), 3.0));
+        vec3 m = vec3(1.0 - uFx.y);
+        m[c] = 1.0;
+        col *= m / (1.0 - uFx.y * 2.0 / 3.0);
+    }
+    oCol = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
+static GLuint LinkSimple(const char* vsSrc, const char* fsSrc)
+{
+    GLuint vs = CompileShader(GL_VERTEX_SHADER, vsSrc);
+    GLuint fs = CompileShader(GL_FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return 0;
+    GLuint prog = glCreateProgram();
+    glAttachShader(prog, vs);
+    glAttachShader(prog, fs);
+    glLinkProgram(prog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint ok = 0;
+    glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[1024];
+        GLsizei n = 0;
+        glGetProgramInfoLog(prog, sizeof(log) - 1, &n, log);
+        log[n] = '\0';
+        fprintf(stderr, "[GL] post program link failed: %s\n", log);
+        glDeleteProgram(prog);
+        return 0;
+    }
+    return prog;
+}
+
+static GLuint MakeTarget(int w, int h, GLint internalFmt, GLenum fmt, GLenum type)
+{
+    GLuint t = 0;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, internalFmt, w, h, 0, fmt, type, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return t;
+}
+
+// Builds the targets and programs for the [Video] options. On any failure the
+// partial state is released and the backend carries on without post-processing.
+static bool BuildPost(MarniDX::Impl* p)
+{
+    p->downsample = g_iPostDownsample != 0;
+    p->crt        = g_iPostCrt != 0;
+    if (!p->downsample && !p->crt) return false;
+
+    p->scale   = g_iPostScale < 1 ? 1 : (g_iPostScale > 8 ? 8 : g_iPostScale);
+    p->renderW = 320 * p->scale;
+    p->renderH = 240 * p->scale;
+
+    p->sceneTex   = MakeTarget(p->renderW, p->renderH, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+    p->sceneDepth = MakeTarget(p->renderW, p->renderH, GL_DEPTH_COMPONENT24,
+                               GL_DEPTH_COMPONENT, GL_UNSIGNED_INT);
+    glGenFramebuffers(1, &p->sceneFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, p->sceneFbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->sceneTex, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, p->sceneDepth, 0);
+    bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+
+    if (ok && p->downsample && p->scale > 1) {
+        p->nativeTex = MakeTarget(320, 240, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
+        glGenFramebuffers(1, &p->nativeFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, p->nativeFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->nativeTex, 0);
+        ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        p->boxProg = ok ? LinkSimple(kPostVS, kBoxFS) : 0;
+        ok = ok && p->boxProg != 0;
+    }
+    if (ok) {
+        p->finalProg = LinkSimple(kPostVS, kFinalFS);
+        ok = p->finalProg != 0;
+    }
+    if (!ok) {
+        fprintf(stderr, "[GL] post-processing unavailable, drawing directly\n");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        p->ReleasePost();
+        return false;
+    }
+
+    if (p->boxProg) {
+        p->uBoxSrc   = glGetUniformLocation(p->boxProg, "uSrc");
+        p->uBoxScale = glGetUniformLocation(p->boxProg, "uScale");
+    }
+    p->uFinSrc      = glGetUniformLocation(p->finalProg, "uSrc");
+    p->uFinSrcSize  = glGetUniformLocation(p->finalProg, "uSrcSize");
+    p->uFinOutSize  = glGetUniformLocation(p->finalProg, "uOutSize");
+    p->uFinFx       = glGetUniformLocation(p->finalProg, "uFx");
+    p->uFinCrt      = glGetUniformLocation(p->finalProg, "uCrt");
+    glGenVertexArrays(1, &p->postVao);   // attribute-less: the VS uses gl_VertexID
+
+    // Invariant from here on: the scene target is bound except inside Present.
+    glBindFramebuffer(GL_FRAMEBUFFER, p->sceneFbo);
+    p->post = true;
+    fprintf(stderr, "[GL] post-processing on: %dx%d scene%s%s\n", p->renderW, p->renderH,
+            p->downsample ? " -> 320x240 box" : "", p->crt ? " -> CRT" : "");
+    return true;
+}
+
+// Runs the passes that turn the finished scene into the window's contents.
+static void RunPost(MarniDX::Impl* p)
+{
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_BLEND);
+    glBindVertexArray(p->postVao);
+    glActiveTexture(GL_TEXTURE0);
+
+    GLuint src = p->sceneTex;
+    float srcW = (float)p->renderW, srcH = (float)p->renderH;
+    if (p->downsample && p->scale > 1) {
+        glBindFramebuffer(GL_FRAMEBUFFER, p->nativeFbo);
+        glViewport(0, 0, 320, 240);
+        glUseProgram(p->boxProg);
+        glBindTexture(GL_TEXTURE_2D, p->sceneTex);
+        glUniform1i(p->uBoxSrc, 0);
+        glUniform1i(p->uBoxScale, p->scale);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        src = p->nativeTex;
+        srcW = 320.0f; srcH = 240.0f;
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, p->width, p->height);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glViewport(p->dstX, p->height - p->dstY - p->dstH, p->dstW, p->dstH);
+
+    glUseProgram(p->finalProg);
+    glBindTexture(GL_TEXTURE_2D, src);
+    glUniform1i(p->uFinSrc, 0);
+    glUniform2f(p->uFinSrcSize, srcW, srcH);
+    glUniform2f(p->uFinOutSize, (float)p->dstW, (float)p->dstH);
+    glUniform3f(p->uFinFx, (float)g_iCrtScanlines / 100.0f, (float)g_iCrtMask / 100.0f,
+                (float)g_iCrtCurvature / 100.0f);
+    glUniform1f(p->uFinCrt, p->crt ? 1.0f : 0.0f);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindVertexArray(0);
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +601,8 @@ BOOL MarniDX::Create(HWND hWnd, int width, int height, BOOL fullScreen,
     p->UpdateView();
 
     if (!BuildPipeline(p)) return FALSE;
+    BuildPost(p);        // optional; sets p->post only if it came up
+    p->UpdateView();     // the game's view is the scene target when it did
 
     // 1x1 opaque white, the fallback for solid-colour quads.
     const DWORD white = 0xFFFFFFFFu;
@@ -482,7 +730,12 @@ void MarniDX::Clear(float r, float g, float b, float a)
 {
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready) return;
-    glViewport(0, 0, p->width, p->height);
+    if (p->post) {
+        glBindFramebuffer(GL_FRAMEBUFFER, p->sceneFbo);
+        glViewport(0, 0, p->renderW, p->renderH);
+    } else {
+        glViewport(0, 0, p->width, p->height);
+    }
     glClearColor(r, g, b, a);
     // glClear is masked by the depth write mask. The 2D path leaves it GL_FALSE
     // (DrawBatch disables it for every non-depth draw), so without forcing it
@@ -495,14 +748,21 @@ void MarniDX::Clear(float r, float g, float b, float a)
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     // The whole drawable was cleared, bars included; everything drawn this
     // frame goes into the view (GL's origin is the bottom-left corner).
-    glViewport(p->viewX, p->height - p->viewY - p->viewH, p->viewW, p->viewH);
+    glViewport(p->viewX, p->post ? 0 : p->height - p->viewY - p->viewH, p->viewW, p->viewH);
 }
 
 void MarniDX::Present()
 {
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready || p->window == nullptr) return;
+    if (p->post) RunPost(p);
     SDL_GL_SwapWindow(p->window);
+    if (p->post) {
+        // Anything drawn before the next Clear goes to the scene target, as it
+        // went to the back buffer before.
+        glBindFramebuffer(GL_FRAMEBUFFER, p->sceneFbo);
+        glViewport(0, 0, p->renderW, p->renderH);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -760,29 +1020,31 @@ BOOL MarniDX::CaptureBackbufferToRGBA(void** outPixels, DWORD* outWidth, DWORD* 
     Impl* p = m_pImpl;
     if (p == nullptr || !p->ready || outPixels == nullptr) return FALSE;
 
-    size_t size = (size_t)p->width * p->height * 4;
+    const int cw = p->post ? p->renderW : p->width;
+    const int ch = p->post ? p->renderH : p->height;
+    size_t size = (size_t)cw * ch * 4;
     unsigned char* buf = (unsigned char*)malloc(size);
     if (buf == nullptr) return FALSE;
 
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, p->width, p->height, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    glReadPixels(0, 0, cw, ch, GL_RGBA, GL_UNSIGNED_BYTE, buf);
 
     // GL reads bottom-up; the callers expect top-down.
-    unsigned char* row = (unsigned char*)malloc((size_t)p->width * 4);
+    unsigned char* row = (unsigned char*)malloc((size_t)cw * 4);
     if (row != nullptr) {
-        for (int y = 0; y < p->height / 2; ++y) {
-            unsigned char* a = buf + (size_t)y * p->width * 4;
-            unsigned char* b = buf + (size_t)(p->height - 1 - y) * p->width * 4;
-            memcpy(row, a, (size_t)p->width * 4);
-            memcpy(a, b, (size_t)p->width * 4);
-            memcpy(b, row, (size_t)p->width * 4);
+        for (int y = 0; y < ch / 2; ++y) {
+            unsigned char* a = buf + (size_t)y * cw * 4;
+            unsigned char* b = buf + (size_t)(ch - 1 - y) * cw * 4;
+            memcpy(row, a, (size_t)cw * 4);
+            memcpy(a, b, (size_t)cw * 4);
+            memcpy(b, row, (size_t)cw * 4);
         }
         free(row);
     }
 
     *outPixels = buf;
-    if (outWidth)  *outWidth  = (DWORD)p->width;
-    if (outHeight) *outHeight = (DWORD)p->height;
+    if (outWidth)  *outWidth  = (DWORD)cw;
+    if (outHeight) *outHeight = (DWORD)ch;
     return TRUE;
 }
 

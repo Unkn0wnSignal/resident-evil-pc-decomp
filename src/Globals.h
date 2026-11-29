@@ -71,6 +71,13 @@ extern DWORD         g_dwSelectedDisplayModeID;        // 0x007d914c
 extern DWORD         g_dwScreenWidth;                  // 0x007d9150
 extern DWORD         g_dwScreenHeight;                 // 0x007d9154
 extern BOOL          g_bFullScreen;
+// config.ini [Video] - port-added post-processing (see docs/POST_FX.md). All off by default.
+extern int           g_iPostDownsample;                // 1 = box-downsample the scene to 320x240
+extern int           g_iPostScale;                     // internal render scale over 320x240 (1..8)
+extern int           g_iPostCrt;                       // 1 = CRT shader on the way to the window
+extern int           g_iCrtScanlines;                  // 0..100
+extern int           g_iCrtMask;                       // 0..100
+extern int           g_iCrtCurvature;                  // 0..100
 extern BOOL          g_bVSync;                         // config.ini [Display] VSync                    // 0x007d9158
 extern int           g_dwBitDepth;                     // 0x004d642c
 extern DWORD         g_GPU_VENDOR_ID;                  // 0x004bcb64

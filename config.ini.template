@@ -22,6 +22,22 @@ BitDepth=16
 ; in a window): the engine paces itself to 33 ms per tick in software.
 VSync=0
 
+[Video]
+; Port-added post-processing, aimed at the PS1 look: the room pictures are
+; 320x240, so the whole frame is drawn at InternalScale x that (the 3D models
+; get smoothed edges), then box-filtered down to 320x240, so the models match
+; the backgrounds instead of being sharper than them. See docs/POST_FX.md.
+; 1 = box-downsample the finished frame to 320x240 (0 = off, draw as before)
+Downsample=0
+; Internal render scale over 320x240: 1..8 (4 = 1280x960 before the downsample)
+InternalScale=4
+; 1 = CRT shader (scanlines, shadow mask, curvature) on the way to the window
+CRT=0
+; CRT strengths, 0..100
+CRTScanlines=60
+CRTMask=30
+CRTCurvature=0
+
 [Assets]
 ; Folder that holds the USA/ and JPN/ data trees. Relative paths are resolved
 ; from the game binary's own directory. Leave it empty to use that directory

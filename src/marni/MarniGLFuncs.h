@@ -63,7 +63,15 @@
     X(PFNGLDELETETEXTURESPROC,         glDeleteTextures)                       \
     X(PFNGLACTIVETEXTUREPROC,          glActiveTexture)                        \
     X(PFNGLDRAWARRAYSPROC,             glDrawArrays)                           \
-    X(PFNGLREADPIXELSPROC,             glReadPixels)
+    X(PFNGLREADPIXELSPROC,             glReadPixels)                           \
+    X(PFNGLGENFRAMEBUFFERSPROC,        glGenFramebuffers)                      \
+    X(PFNGLBINDFRAMEBUFFERPROC,        glBindFramebuffer)                      \
+    X(PFNGLFRAMEBUFFERTEXTURE2DPROC,   glFramebufferTexture2D)                 \
+    X(PFNGLCHECKFRAMEBUFFERSTATUSPROC, glCheckFramebufferStatus)               \
+    X(PFNGLDELETEFRAMEBUFFERSPROC,     glDeleteFramebuffers)                   \
+    X(PFNGLUNIFORM1FPROC,              glUniform1f)                            \
+    X(PFNGLUNIFORM2FPROC,              glUniform2f)                            \
+    X(PFNGLUNIFORM3FPROC,              glUniform3f)
 
 #define RE1_GL_DECL(type, name) extern type name;
 RE1_GL_FUNCS(RE1_GL_DECL)

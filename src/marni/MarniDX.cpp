@@ -21,6 +21,10 @@
 #include <cstdlib>
 #include "../game/Types.h"
 
+// config.ini [Video] (Globals.cpp) - port-added post-processing, docs/POST_FX.md.
+extern int g_iPostDownsample, g_iPostScale, g_iPostCrt;
+extern int g_iCrtScanlines, g_iCrtMask, g_iCrtCurvature;
+
 // config.ini [Display] VSync (Globals.cpp). Declared locally rather than
 // pulling all of Globals.h into the Marni layer.
 extern BOOL g_bVSync;
@@ -88,6 +92,82 @@ SamplerState g_Sampler  : register(s0);
 struct PS_INPUT { float4 pos:SV_Position; float2 tex:TEXCOORD0; float4 col:COLOR0; };
 float4 main(PS_INPUT i) : SV_Target { return g_Texture.Sample(g_Sampler, i.tex) * i.col; }
 )";
+
+// ----------------------------------------------------------------------------
+// Post-processing shaders (docs/POST_FX.md): scene target -> box downsample ->
+// sharp-bilinear upscale with an optional CRT look. Mirrors MarniDX_GL.cpp.
+// ----------------------------------------------------------------------------
+static const char* g_PostVS_Source = R"(
+struct VSO { float4 pos:SV_Position; float2 uv:TEXCOORD0; };
+VSO main(uint id : SV_VertexID)
+{
+    VSO o;
+    float2 p = float2((id << 1) & 2, id & 2);
+    o.uv  = p;
+    o.pos = float4(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
+    return o;
+}
+)";
+
+// g_c.x = box size. Exact mean of each scale x scale block of the scene.
+static const char* g_BoxPS_Source = R"(
+Texture2D g_Src : register(t0);
+cbuffer PostCB : register(b0) { float4 g_a; float4 g_b; int4 g_c; };
+float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    int s = g_c.x;
+    int2 base = int2(pos.xy) * s;
+    float4 acc = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (int y = 0; y < s; ++y)
+        [loop] for (int x = 0; x < s; ++x)
+            acc += g_Src.Load(int3(base.x + x, base.y + y, 0));
+    return acc / (float)(s * s);
+}
+)";
+
+// g_a = srcW, srcH, outW, outH   g_b = scanlines, mask, curvature, crt on
+static const char* g_FinalPS_Source = R"(
+Texture2D    g_Src  : register(t0);
+SamplerState g_Samp : register(s0);
+cbuffer PostCB : register(b0) { float4 g_a; float4 g_b; int4 g_c; };
+float4 main(float4 pos : SV_Position, float2 uvIn : TEXCOORD0) : SV_Target
+{
+    float2 uv = uvIn;
+    float2 srcSize = g_a.xy;
+    float2 outSize = g_a.zw;
+    float scan = g_b.x, mask = g_b.y, curve = g_b.z;
+    bool crt = g_b.w > 0.5;
+    if (crt && curve > 0.0) {
+        float2 cc = uv * 2.0 - 1.0;
+        cc *= 1.0 + curve * 0.12 * float2(cc.y * cc.y, cc.x * cc.x);
+        uv = cc * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
+            return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    float2 texel = uv * srcSize;
+    float2 fl    = floor(texel);
+    float2 sc    = max(outSize / srcSize, float2(1.0, 1.0));
+    float2 range = 0.5 - 0.5 / sc;
+    float2 cd    = (texel - fl) - 0.5;
+    float2 f     = (cd - clamp(cd, -range, range)) * sc + 0.5;
+    float3 col   = g_Src.SampleLevel(g_Samp, (fl + f) / srcSize, 0).rgb;
+    if (crt) {
+        float d = abs(frac(uv.y * 240.0) - 0.5) * 2.0;
+        col *= (1.0 - scan * d * d) / (1.0 - scan / 3.0);
+        int c = (int)fmod(floor(pos.x), 3.0);
+        float k = 1.0 - mask;
+        float3 m = (c == 0) ? float3(1.0, k, k) : ((c == 1) ? float3(k, 1.0, k) : float3(k, k, 1.0));
+        col *= m / (1.0 - mask * 2.0 / 3.0);
+    }
+    return float4(saturate(col), 1.0);
+}
+)";
+
+struct PostConstants {
+    float a[4];     // srcW, srcH, outW, outH
+    float b[4];     // scanlines, mask, curvature, crt
+    int   c[4];     // box scale, -, -, -
+};
 
 // ============================================================================
 // Internal types (file-local, never exported)
@@ -185,6 +265,28 @@ struct MarniDX::Impl {
     DWORD                    viewW         = 0;
     DWORD                    viewH         = 0;
 
+    // Post-processing. When `post` is set, `rtv` and `depthStencil*` above are
+    // the scene target's (a fixed 4:3 renderW x renderH), the view the game
+    // sees is that target, and bbRtv is the swap chain's own render target.
+    // dst* is the 4:3 rectangle of the window the result is drawn into.
+    BOOL                     post          = FALSE;
+    BOOL                     downsample    = FALSE;
+    BOOL                     crt           = FALSE;
+    int                      scale         = 1;
+    DWORD                    renderW       = 0;
+    DWORD                    renderH       = 0;
+    DWORD                    dstX = 0, dstY = 0, dstW = 0, dstH = 0;
+    ID3D11RenderTargetView*  bbRtv         = nullptr;
+    ID3D11Texture2D*         sceneTex      = nullptr;
+    ID3D11ShaderResourceView* sceneSrv     = nullptr;
+    ID3D11Texture2D*         nativeTex     = nullptr;
+    ID3D11RenderTargetView*  nativeRtv     = nullptr;
+    ID3D11ShaderResourceView* nativeSrv    = nullptr;
+    ID3D11VertexShader*      postVS        = nullptr;
+    ID3D11PixelShader*       boxPS         = nullptr;
+    ID3D11PixelShader*       finalPS       = nullptr;
+    ID3D11Buffer*            postCB        = nullptr;
+
     // texture handle table (index 0 reserved = NULL)
     TexSlot                  slots[MARNI_MAX_TEXTURES];
 
@@ -199,6 +301,7 @@ struct MarniDX::Impl {
                    int w, int h);
     void ReleaseAllState();
     void ReleaseAllTextures();
+    void ReleasePost();
     void UpdateView();
 };
 
@@ -206,16 +309,18 @@ struct MarniDX::Impl {
 // viewport and scissor.
 void MarniDX::Impl::UpdateView()
 {
-    viewX = 0; viewY = 0; viewW = width; viewH = height;
+    dstX = 0; dstY = 0; dstW = width; dstH = height;
     if (aspectLock && width > 0 && height > 0) {
         if (width * 3 > height * 4) {            // wider than 4:3 - bars left/right
-            viewW = height * 4 / 3;
-            viewX = (width - viewW) / 2;
+            dstW = height * 4 / 3;
+            dstX = (width - dstW) / 2;
         } else if (width * 3 < height * 4) {     // taller - bars top/bottom
-            viewH = width * 3 / 4;
-            viewY = (height - viewH) / 2;
+            dstH = width * 3 / 4;
+            dstY = (height - dstH) / 2;
         }
     }
+    if (post) { viewX = 0;    viewY = 0;    viewW = renderW; viewH = renderH; }
+    else      { viewX = dstX; viewY = dstY; viewW = dstW;    viewH = dstH;    }
     if (!context) return;
     D3D11_VIEWPORT vp = {};
     vp.TopLeftX = (float)viewX; vp.TopLeftY = (float)viewY;
@@ -475,9 +580,195 @@ void MarniDX::Impl::ReleaseAllState()
     if (depthStencilView){ depthStencilView->Release(); depthStencilView = nullptr; }
     if (depthStencil)    { depthStencil->Release();     depthStencil     = nullptr; }
     if (rtv)            { rtv->Release();              rtv              = nullptr; }
+    ReleasePost();
     if (context)        { context->Release();          context          = nullptr; }
     if (swapChain)      { swapChain->Release();        swapChain        = nullptr; }
     if (device)         { device->Release();           device           = nullptr; }
+}
+
+// ============================================================================
+// Post-processing (docs/POST_FX.md)
+// ============================================================================
+template <class T> static void PostRel(T*& x) { if (x) { x->Release(); x = nullptr; } }
+
+void MarniDX::Impl::ReleasePost()
+{
+    PostRel(bbRtv);
+    PostRel(sceneSrv);  PostRel(sceneTex);
+    PostRel(nativeSrv); PostRel(nativeRtv); PostRel(nativeTex);
+    PostRel(postVS); PostRel(boxPS); PostRel(finalPS); PostRel(postCB);
+    post = FALSE;
+}
+
+static bool PostCompile(const char* src, const char* name, const char* target, ID3DBlob** out)
+{
+    ID3DBlob* err = nullptr;
+    HRESULT hr = D3DCompile(src, strlen(src), name, nullptr, nullptr, "main", target,
+                            D3DCOMPILE_ENABLE_STRICTNESS, 0, out, &err);
+    if (FAILED(hr)) {
+        if (err) {
+            OutputDebugStringA("[MarniDX] post shader compile: ");
+            OutputDebugStringA((char*)err->GetBufferPointer());
+            OutputDebugStringA("\n");
+        }
+        PostRel(err);
+        return false;
+    }
+    PostRel(err);
+    return true;
+}
+
+// Builds the scene target (and the 320x240 one) for the [Video] options and
+// swaps it in as the game's render target. Called once at device creation,
+// when `rtv` is still the swap chain's. On any failure everything built here is
+// released and the backend carries on drawing straight to the window.
+static bool BuildPost(MarniDX::Impl* p)
+{
+    p->downsample = g_iPostDownsample != 0;
+    p->crt        = g_iPostCrt != 0;
+    if (!p->downsample && !p->crt) return false;
+    if (!p->device) return false;
+
+    p->scale   = g_iPostScale < 1 ? 1 : (g_iPostScale > 8 ? 8 : g_iPostScale);
+    p->renderW = 320 * p->scale;
+    p->renderH = 240 * p->scale;
+
+    ID3D11Device* d = p->device;
+    ID3D11RenderTargetView*   sceneRtv = nullptr;
+    ID3D11Texture2D*          depthTex = nullptr;
+    ID3D11DepthStencilView*   depthDsv = nullptr;
+    bool ok = true;
+
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = p->renderW; td.Height = p->renderH;
+    td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ok = SUCCEEDED(d->CreateTexture2D(&td, nullptr, &p->sceneTex))
+      && SUCCEEDED(d->CreateRenderTargetView(p->sceneTex, nullptr, &sceneRtv))
+      && SUCCEEDED(d->CreateShaderResourceView(p->sceneTex, nullptr, &p->sceneSrv));
+
+    if (ok) {
+        D3D11_TEXTURE2D_DESC dd = {};
+        dd.Width = p->renderW; dd.Height = p->renderH;
+        dd.MipLevels = 1; dd.ArraySize = 1;
+        dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        dd.SampleDesc.Count = 1;
+        dd.Usage = D3D11_USAGE_DEFAULT;
+        dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        ok = SUCCEEDED(d->CreateTexture2D(&dd, nullptr, &depthTex))
+          && SUCCEEDED(d->CreateDepthStencilView(depthTex, nullptr, &depthDsv));
+    }
+    if (ok && p->downsample && p->scale > 1) {
+        D3D11_TEXTURE2D_DESC nd = td;
+        nd.Width = 320; nd.Height = 240;
+        ok = SUCCEEDED(d->CreateTexture2D(&nd, nullptr, &p->nativeTex))
+          && SUCCEEDED(d->CreateRenderTargetView(p->nativeTex, nullptr, &p->nativeRtv))
+          && SUCCEEDED(d->CreateShaderResourceView(p->nativeTex, nullptr, &p->nativeSrv));
+    }
+    if (ok) {
+        ID3DBlob* vs = nullptr; ID3DBlob* box = nullptr; ID3DBlob* fin = nullptr;
+        ok = PostCompile(g_PostVS_Source, "PostVS", "vs_4_0", &vs)
+          && PostCompile(g_FinalPS_Source, "FinalPS", "ps_4_0", &fin)
+          && (!(p->downsample && p->scale > 1)
+              || PostCompile(g_BoxPS_Source, "BoxPS", "ps_4_0", &box));
+        if (ok) ok = SUCCEEDED(d->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &p->postVS))
+                  && SUCCEEDED(d->CreatePixelShader(fin->GetBufferPointer(), fin->GetBufferSize(), nullptr, &p->finalPS))
+                  && (!box || SUCCEEDED(d->CreatePixelShader(box->GetBufferPointer(), box->GetBufferSize(), nullptr, &p->boxPS)));
+        PostRel(vs); PostRel(box); PostRel(fin);
+    }
+    if (ok) {
+        D3D11_BUFFER_DESC cb = {};
+        cb.Usage = D3D11_USAGE_DYNAMIC;
+        cb.ByteWidth = sizeof(PostConstants);
+        cb.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cb.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        ok = SUCCEEDED(d->CreateBuffer(&cb, nullptr, &p->postCB));
+    }
+
+    if (!ok) {
+        OutputDebugStringA("[MarniDX] post-processing unavailable, drawing directly\n");
+        PostRel(sceneRtv); PostRel(depthDsv); PostRel(depthTex);
+        p->ReleasePost();
+        return false;
+    }
+
+    // Swap in: the scene target becomes what the game draws to.
+    p->bbRtv = p->rtv;
+    p->rtv   = sceneRtv;
+    PostRel(p->depthStencilView);
+    PostRel(p->depthStencil);
+    p->depthStencil     = depthTex;
+    p->depthStencilView = depthDsv;
+    p->post = TRUE;
+    return true;
+}
+
+// Turns the finished scene into the window's contents. Leaves the context's
+// render target, viewport and scissor for the caller (Present) to restore.
+static void RunPost(MarniDX::Impl* p)
+{
+    ID3D11DeviceContext* c = p->context;
+    ID3D11ShaderResourceView* nullSrv = nullptr;
+
+    c->IASetInputLayout(nullptr);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(p->postVS, nullptr, 0);
+    float bf[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+    c->OMSetBlendState(p->blendDisabled ? p->blendDisabled : p->blendAlpha, bf, 0xFFFFFFFFu);
+    c->OMSetDepthStencilState(p->depthDisabled, 0);
+    c->PSSetConstantBuffers(0, 1, &p->postCB);
+    c->PSSetSamplers(0, 1, &p->sampLinear);
+
+    ID3D11ShaderResourceView* src = p->sceneSrv;
+    float srcW = (float)p->renderW, srcH = (float)p->renderH;
+
+    PostConstants k = {};
+    k.c[0] = p->scale;
+    if (p->downsample && p->scale > 1 && p->nativeRtv && p->boxPS) {
+        c->OMSetRenderTargets(1, &p->nativeRtv, nullptr);
+        D3D11_VIEWPORT vp = { 0.0f, 0.0f, 320.0f, 240.0f, 0.0f, 1.0f };
+        c->RSSetViewports(1, &vp);
+        D3D11_RECT sr = { 0, 0, 320, 240 };
+        c->RSSetScissorRects(1, &sr);
+        D3D11_MAPPED_SUBRESOURCE m = {};
+        if (SUCCEEDED(c->Map(p->postCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+            memcpy(m.pData, &k, sizeof(k));
+            c->Unmap(p->postCB, 0);
+        }
+        c->PSSetShader(p->boxPS, nullptr, 0);
+        c->PSSetShaderResources(0, 1, &p->sceneSrv);
+        c->Draw(3, 0);
+        c->PSSetShaderResources(0, 1, &nullSrv);
+        src = p->nativeSrv;
+        srcW = 320.0f; srcH = 240.0f;
+    }
+
+    float black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+    c->OMSetRenderTargets(1, &p->bbRtv, nullptr);
+    c->ClearRenderTargetView(p->bbRtv, black);
+    D3D11_VIEWPORT vp = { (float)p->dstX, (float)p->dstY, (float)p->dstW, (float)p->dstH, 0.0f, 1.0f };
+    c->RSSetViewports(1, &vp);
+    D3D11_RECT sr = { (LONG)p->dstX, (LONG)p->dstY, (LONG)(p->dstX + p->dstW), (LONG)(p->dstY + p->dstH) };
+    c->RSSetScissorRects(1, &sr);
+
+    k.a[0] = srcW; k.a[1] = srcH;
+    k.a[2] = (float)p->dstW; k.a[3] = (float)p->dstH;
+    k.b[0] = (float)g_iCrtScanlines  / 100.0f;
+    k.b[1] = (float)g_iCrtMask       / 100.0f;
+    k.b[2] = (float)g_iCrtCurvature  / 100.0f;
+    k.b[3] = p->crt ? 1.0f : 0.0f;
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    if (SUCCEEDED(c->Map(p->postCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
+        memcpy(m.pData, &k, sizeof(k));
+        c->Unmap(p->postCB, 0);
+    }
+    c->PSSetShader(p->finalPS, nullptr, 0);
+    c->PSSetShaderResources(0, 1, &src);
+    c->Draw(3, 0);
+    c->PSSetShaderResources(0, 1, &nullSrv);
 }
 
 // ============================================================================
@@ -576,6 +867,10 @@ BOOL MarniDX::Create(HWND hWnd, int width, int height, BOOL fullScreen,
     if (SUCCEEDED(p->device->CreateTexture2D(&ds, nullptr, &p->depthStencil)))
         p->device->CreateDepthStencilView(p->depthStencil, nullptr,
                                           &p->depthStencilView);
+
+    // Optional PS1-style post-processing ([Video] in config.ini). The blend and
+    // depth states it uses are created below, before the first Present.
+    BuildPost(p);
 
     // rasterizer (scissor on)
     D3D11_RASTERIZER_DESC rs = {};
@@ -797,12 +1092,18 @@ int MarniDX::ChangeDisplayMode(DWORD newW, DWORD newH, BOOL fullScreen)
     if (newH < 240) newH = 240;
 
     p->context->OMSetRenderTargets(0, nullptr, nullptr);
-    if (p->rtv) { p->rtv->Release(); p->rtv = nullptr; }
-    // The depth surface has to be resized with the render target: D3D11 rejects
-    // a depth view whose dimensions differ from the colour view, which would
-    // silently leave the 3D models with no depth buffer after a resize.
-    if (p->depthStencilView) { p->depthStencilView->Release(); p->depthStencilView = nullptr; }
-    if (p->depthStencil)     { p->depthStencil->Release();     p->depthStencil     = nullptr; }
+    // With post-processing the scene target (rtv, depth) has a fixed size and
+    // stays; only the swap chain's own render target is rebuilt.
+    if (p->post) {
+        if (p->bbRtv) { p->bbRtv->Release(); p->bbRtv = nullptr; }
+    } else {
+        if (p->rtv) { p->rtv->Release(); p->rtv = nullptr; }
+        // The depth surface has to be resized with the render target: D3D11 rejects
+        // a depth view whose dimensions differ from the colour view, which would
+        // silently leave the 3D models with no depth buffer after a resize.
+        if (p->depthStencilView) { p->depthStencilView->Release(); p->depthStencilView = nullptr; }
+        if (p->depthStencil)     { p->depthStencil->Release();     p->depthStencil     = nullptr; }
+    }
 
     HRESULT hr = p->swapChain->ResizeBuffers(2, newW, newH,
         DXGI_FORMAT_R8G8B8A8_UNORM, 0);
@@ -812,20 +1113,22 @@ int MarniDX::ChangeDisplayMode(DWORD newW, DWORD newH, BOOL fullScreen)
     ID3D11Texture2D* bb = nullptr;
     hr = p->swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb);
     if (SUCCEEDED(hr)) {
-        p->device->CreateRenderTargetView(bb, nullptr, &p->rtv);
+        p->device->CreateRenderTargetView(bb, nullptr, p->post ? &p->bbRtv : &p->rtv);
         bb->Release();
     }
 
-    D3D11_TEXTURE2D_DESC ds = {};
-    ds.Width            = newW;  ds.Height = newH;
-    ds.MipLevels        = 1;     ds.ArraySize = 1;
-    ds.Format           = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    ds.SampleDesc.Count = 1;
-    ds.Usage            = D3D11_USAGE_DEFAULT;
-    ds.BindFlags        = D3D11_BIND_DEPTH_STENCIL;
-    if (SUCCEEDED(p->device->CreateTexture2D(&ds, nullptr, &p->depthStencil)))
-        p->device->CreateDepthStencilView(p->depthStencil, nullptr,
-                                          &p->depthStencilView);
+    if (!p->post) {
+        D3D11_TEXTURE2D_DESC ds = {};
+        ds.Width            = newW;  ds.Height = newH;
+        ds.MipLevels        = 1;     ds.ArraySize = 1;
+        ds.Format           = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        ds.SampleDesc.Count = 1;
+        ds.Usage            = D3D11_USAGE_DEFAULT;
+        ds.BindFlags        = D3D11_BIND_DEPTH_STENCIL;
+        if (SUCCEEDED(p->device->CreateTexture2D(&ds, nullptr, &p->depthStencil)))
+            p->device->CreateDepthStencilView(p->depthStencil, nullptr,
+                                              &p->depthStencilView);
+    }
 
     p->UpdateView();
     p->context->OMSetRenderTargets(1, &p->rtv, p->depthStencilView);
@@ -988,9 +1291,11 @@ void MarniDX::Present()
     // and pacing resumes. Measured: 31.6 ms per tick instead of 33, i.e. ~4%
     // fast, oscillating. The original blitted to the window without waiting for
     // a vblank, so its limiter always won.
+    if (p->post && p->bbRtv) RunPost(p);
     p->swapChain->Present(g_bVSync ? 1 : 0, 0);
     if (p->rtv)
         p->context->OMSetRenderTargets(1, &p->rtv, p->depthStencilView);
+    if (p->post) p->UpdateView();   // back to the scene's viewport and scissor
 }
 
 // ============================================================================
@@ -1513,8 +1818,14 @@ BOOL MarniDX::CaptureBackbufferToRGBA(void** outPixels, DWORD* outW, DWORD* outH
         return FALSE;
 
     ID3D11Texture2D* bb = nullptr;
-    if (FAILED(p->swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)))
+    if (p->post && p->sceneTex) {
+        // With post-processing the picture the game drew is the scene target;
+        // the swap chain only holds the composed result.
+        bb = p->sceneTex;
+        bb->AddRef();
+    } else if (FAILED(p->swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) {
         return FALSE;
+    }
 
     D3D11_TEXTURE2D_DESC bd;
     bb->GetDesc(&bd);

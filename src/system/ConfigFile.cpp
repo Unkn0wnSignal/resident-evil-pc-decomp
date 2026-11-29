@@ -500,6 +500,19 @@ BOOL ConfigFile_Load(void)
     g_dwBitDepth     = (DWORD)ReadInt(path, "Display", "BitDepth", (int)g_dwBitDepth);
     g_bVSync         = ReadInt(path, "Display", "VSync", g_bVSync ? 1 : 0) ? TRUE : FALSE;
 
+    // Port-added post-processing. Player-owned: never rewritten on exit.
+    g_iPostDownsample = ReadInt(path, "Video", "Downsample",    g_iPostDownsample) ? 1 : 0;
+    g_iPostScale      = ReadInt(path, "Video", "InternalScale", g_iPostScale);
+    g_iPostCrt        = ReadInt(path, "Video", "CRT",           g_iPostCrt) ? 1 : 0;
+    g_iCrtScanlines   = ReadInt(path, "Video", "CRTScanlines",  g_iCrtScanlines);
+    g_iCrtMask        = ReadInt(path, "Video", "CRTMask",       g_iCrtMask);
+    g_iCrtCurvature   = ReadInt(path, "Video", "CRTCurvature",  g_iCrtCurvature);
+    if (g_iPostScale < 1) g_iPostScale = 1;
+    if (g_iPostScale > 8) g_iPostScale = 8;
+    if (g_iCrtScanlines < 0) g_iCrtScanlines = 0;  if (g_iCrtScanlines > 100) g_iCrtScanlines = 100;
+    if (g_iCrtMask      < 0) g_iCrtMask = 0;       if (g_iCrtMask      > 100) g_iCrtMask = 100;
+    if (g_iCrtCurvature < 0) g_iCrtCurvature = 0;  if (g_iCrtCurvature > 100) g_iCrtCurvature = 100;
+
     // Same clamps the Windows build applied.
     if (g_dwScreenWidth < 320) g_dwScreenWidth = 640;
     if (g_dwScreenHeight < 240) g_dwScreenHeight = 480;
