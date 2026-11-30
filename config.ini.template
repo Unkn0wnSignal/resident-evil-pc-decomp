@@ -97,6 +97,10 @@ AutoSkipDoors=0
 ; Works only while you are in control: not in menus, doors, cutscenes or while
 ; being attacked.
 QuickSave=0
+; 1 = hold Down + Run (the dash button) to spin 180 degrees in about a quarter
+; of a second. Not while aiming. Config only: it is not on the OPTIONS menu
+; (the GAME page is full), so edit it here.
+QuickTurn=0
 ; 1 = every outfit (Alt, PC, DC, Saturn) can be chosen from the start, without
 ; the unlock having been earned. Only outfits whose model files are present
 ; (see the asset migrator) are offered. Nothing is written to bonus.dat.

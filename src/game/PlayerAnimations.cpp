@@ -3127,6 +3127,53 @@ static void player_door_open_sequence(void)      // 0x00457390
 }
 
 // ============================================================================
+// [QoL] Quick turn - Down + Run spins the player 180 degrees.
+// ============================================================================
+// Port-added ([QoL] QuickTurn=1, no original address). The chord is Down held
+// with the run button (dpad bit 0x200), either one freshly pressed and Up not
+// held. Walking backwards "at a run" does nothing in the original, so the chord
+// takes nothing away. It borrows the turn-in-place behaviour (4): the same
+// animation and the same way out (the behaviour returns to idle), but the angle
+// is driven here, QT_STEP per frame, so the half turn takes 0x800 / QT_STEP =
+// 8 game frames instead of the ~21 a held turn needs. Anything that changes
+// action_behavior (a door, a grab, a script) ends it: the state below is only
+// honoured while the behaviour is still 4.
+#define QT_STEP   0x100
+static int s_qtActive    = 0;
+static int s_qtRemaining = 0;
+
+static void player_quick_turn_step(void)
+{
+    if (g_playerEntity.action_state == 0) {
+        // The turn-in-place set-up (player_ctrl_behavior_back, state 0).
+        g_playerEntity.animation_frame_id  = 0;
+        g_playerEntity.unk_bf              = 0;
+        g_playerEntity.move_speed_current  = 1;
+        g_playerEntity.action_state        = 1;
+        g_playerEntity.attackAnim          = 2;
+        g_playerEntity.unk_8c              = 3;
+        g_playerEntity.isBeingAttackedFlag = 0;
+        if ((g_main_state_flags2 & MSF2_EFFECT_ZONE) != 0) {
+            player_footstep_snd(0);
+        }
+    }
+
+    const int step = (s_qtRemaining < QT_STEP) ? s_qtRemaining : QT_STEP;
+    g_playerEntity.directionAngle = (short)((g_playerEntity.directionAngle + step) & 0xfff);
+    s_qtRemaining -= step;
+
+    if (g_playerEntity.animation_frame_id == 0x08) { player_footstep_snd(0); }
+    if (g_playerEntity.animation_frame_id == 0x16) { player_footstep_snd(-4); }
+    Joint_move(0, g_playerEntity.jointMoveData0, g_playerEntity.jointMoveData1, 0x400);
+
+    if (s_qtRemaining <= 0) {
+        s_qtActive                     = 0;
+        g_playerEntity.action_behavior = 0;
+        g_playerEntity.action_state    = 0;
+    }
+}
+
+// ============================================================================
 // player_input_to_behavior (0x004956a0)
 // Reads the D-pad and picks the next action_behavior. This is the function that
 // starts the door transition: with the action button down and a door in reach it
@@ -3218,6 +3265,16 @@ static void player_input_to_behavior(void)
          (g_playerEntity.equippedWeaponId != 0 && g_playerEntity.equippedWeaponId < 0xb))) {
         g_playerEntity.animFrameId = (g_playerEntity.equippedWeaponId == 1) ? 4 : 3;
         g_playerEntity.action_behavior = 0x12;
+        g_playerEntity.action_state    = 0;
+        return;
+    }
+
+    // [QoL] quick turn: Down + Run, one of them freshly pressed, Up not held.
+    if (g_bQolQuickTurn && (held & 0x205) == 0x204 &&
+        (g_PlayerDpadPressed & 0x204) != 0) {
+        s_qtActive    = 1;
+        s_qtRemaining = 0x800;
+        g_playerEntity.action_behavior = 4;
         g_playerEntity.action_state    = 0;
         return;
     }
@@ -3334,7 +3391,16 @@ static void player_behavior_00_idle(void)
 // ============================================================================
 static void player_ctrl_frame0(void)
 {
-    player_input_to_behavior();
+    // [QoL] a quick turn in progress owns the player: no input is read until it
+    // ends (or until something else moves action_behavior off 4).
+    if (!(s_qtActive && g_playerEntity.action_behavior == 4)) {
+        s_qtActive = 0;
+        player_input_to_behavior();     // may arm a quick turn
+    }
+    if (s_qtActive && g_playerEntity.action_behavior == 4) {
+        player_quick_turn_step();
+        return;
+    }
     player_ctrl_frame2();
 }
 

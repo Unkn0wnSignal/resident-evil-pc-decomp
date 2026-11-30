@@ -471,6 +471,9 @@ void ConfigFile_EnsureExists(void)
         "; save. Works only while you are in control: not in menus, doors,\n"
         "; cutscenes or while being attacked.\n"
         "QuickSave=0\n"
+        "; 1 = hold Down + Run to spin 180 degrees in about a quarter of a second.\n"
+        "; (config only: not on the OPTIONS menu, so the menu never rewrites it)\n"
+        "QuickTurn=0\n"
         "; 1 = every outfit (RE1, Alt, PC, DC, Saturn) can be chosen from the\n"
         "; start, without the unlock having been earned. Nothing is written to\n"
         "; bonus.dat, so turning this off hides them again.\n"
@@ -641,6 +644,7 @@ BOOL ConfigFile_Load(void)
                                       ReadInt(path, "QoL", "SkipLogos", 0)) != 0;
     g_bQolAutoSkipDoors     = ReadInt(path, "QoL", "AutoSkipDoors",     0) != 0;
     g_bQolQuickSave         = ReadInt(path, "QoL", "QuickSave",         0) != 0;
+    g_bQolQuickTurn         = ReadInt(path, "QoL", "QuickTurn",         0) != 0;
     g_bQolUnlockAllCostumes = ReadInt(path, "QoL", "UnlockAllCostumes", 0) != 0;
     // Port-added: high-resolution texture replacement and the dump that feeds
     // it (system/HdTextures.h).
