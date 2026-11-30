@@ -493,6 +493,7 @@ extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 extern bool          g_bQolSkipIntros;          // [QoL] SkipIntros          - no Capcom logo / opening movie / PRESS ANY BUTTON at boot
 extern bool          g_bQolAutoSkipDoors;      // [QoL] AutoSkipDoors      - door animations skip themselves
 extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F7 loads the quick slot
+extern bool          g_bQolQuickTurn;          // [QoL] QuickTurn          - Down + Run turns 180 degrees (config only, no menu row)
 extern bool          g_bQolUnlockAllCostumes;  // [QoL] UnlockAllCostumes  - every outfit selectable from the start
 
 // Port-added: force the Saturn's Battle Game title item on, without having
