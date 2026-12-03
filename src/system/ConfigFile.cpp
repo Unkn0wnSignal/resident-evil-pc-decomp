@@ -98,6 +98,7 @@ const OwnedKey kGameKeys[] = {
     { "PadHotkeys", "QuickKnife" },     // 38: ... and gamepad
     { "QoL",    "QuickKnife" },         // 39: the switch
     { "QoL",    "SkipDialogue" },       // 40: appended last, after QuickKnife (the other agent first used 37)
+    { "QoL",    "Cheats" },             // 41: only whether EXTRAS shows the cheat rows; the cheats themselves are never saved
 };
 // The first QoL key in the table: ConfigFile_SaveQol writes from here on.
 const int kFirstQolKey = 8;
@@ -521,6 +522,9 @@ void ConfigFile_EnsureExists(void)
         "; 1 = a press of Action or Cancel finishes the text being typed; on a timed\n"
         "; page (cutscene dialogue) it moves on at once. Also on OPTIONS > GAME.\n"
         "SkipDialogue=0\n"
+        "; 1 = OPTIONS > EXTRAS shows the cheat rows (invincible, infinite ammo, full\n"
+        "; health, room select); 0 hides them and turns them off. Only this is saved.\n"
+        "Cheats=0\n"
         "RunInBackground=0\n"
         "; 1 = show the frame rate (hotkey below).\n"
         "ShowFps=0\n"
@@ -725,6 +729,7 @@ BOOL ConfigFile_Load(void)
     g_bQolQuickTurn         = ReadInt(path, "QoL", "QuickTurn",         0) != 0;
     g_bQolQuickKnife        = ReadInt(path, "QoL", "QuickKnife",        0) != 0;
     g_bQolSkipDialogue      = ReadInt(path, "QoL", "SkipDialogue",      0) != 0;
+    g_bCheatsUnlocked       = ReadInt(path, "QoL", "Cheats",            0) != 0;
     g_bQolRunInBackground   = ReadInt(path, "QoL", "RunInBackground",   0) != 0;
     g_bQolShowFps           = ReadInt(path, "QoL", "ShowFps",           0) != 0;
     g_iPostLive             = ReadInt(path, "Video", "LivePostFx",      0);
@@ -855,6 +860,7 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn, int firstGa
         snprintf(game[36], sizeof(game[36]), "%d", g_bQolQuickTurn ? 1 : 0);
         snprintf(game[39], sizeof(game[39]), "%d", g_bQolQuickKnife ? 1 : 0);
         snprintf(game[40], sizeof(game[40]), "%d", g_bQolSkipDialogue ? 1 : 0);
+        snprintf(game[41], sizeof(game[41]), "%d", g_bCheatsUnlocked ? 1 : 0);
         for (int i = 0; i < kGameKeyCount; ++i) {
             if (i < firstGameKey &&
                 !(i >= kFirstInGameGameKey && i <= kLastInGameGameKey)) {

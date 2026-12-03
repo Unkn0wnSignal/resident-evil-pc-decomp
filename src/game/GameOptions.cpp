@@ -85,6 +85,7 @@ enum {
     PAGE_INPUT,
     PAGE_GAME,
     PAGE_BONUS,
+    PAGE_EXTRAS,
     PAGE_COUNT
 };
 
@@ -464,6 +465,7 @@ static void page_root(unsigned int nav)
     opt_row("INPUT",   "CONTROLS AND HOTKEYS");
     opt_row("GAME",    "MODE, REGION, RULES, QUICK SAVE, DOORS");
     opt_row("BONUS",   "OUTFITS AND BONUS WEAPONS");
+    opt_row("EXTRAS",  "CHEATS, LOCKED UNTIL YOU UNLOCK THEM");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP");
     opt_row("BACK",    "RETURN TO THE TITLE SCREEN");
 
@@ -499,12 +501,12 @@ static void page_root(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        // DISPLAY, INPUT, GAME, BONUS, then EXIT GAME and BACK.
-        static const int kPages[4] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME, PAGE_BONUS };
-        if (*cursor == 4) {
+        // DISPLAY, INPUT, GAME, BONUS, EXTRAS, then EXIT GAME and BACK.
+        static const int kPages[5] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME, PAGE_BONUS, PAGE_EXTRAS };
+        if (*cursor == 5) {
             s_confirmQuit = 1;          // 1 = NO selected, 2 = YES selected
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 5) {
+        } else if (*cursor == 6) {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
@@ -517,7 +519,7 @@ static void page_root(unsigned int nav)
     if (s_quitting) {
         opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "CLOSING...");
     } else if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 6 * OPT_ROW_PITCH + 8;
+        const int y = OPT_ROW_Y + 7 * OPT_ROW_PITCH + 8;
         opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
         opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "EXIT TO THE DESKTOP?");
         opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
@@ -584,6 +586,7 @@ static void page_root_ingame(unsigned int nav)
     opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC, PS1 LOOK");
     opt_row("INPUT",   "CONTROLS AND HOTKEYS");
     opt_row("GAME",    "QUICK SAVE, QUICK TURN, DOORS, CREDITS");
+    opt_row("EXTRAS",  "CHEATS, LOCKED UNTIL YOU UNLOCK THEM");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP. UNSAVED PROGRESS IS LOST");
     opt_row("BACK TO TITLE", "UNSAVED PROGRESS IS LOST");
     opt_row("BACK", "RETURN TO THE GAME");
@@ -613,11 +616,11 @@ static void page_root_ingame(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        static const int kPages[3] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME };
-        if (*cursor < 3) {
+        static const int kPages[4] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME, PAGE_EXTRAS };
+        if (*cursor < 4) {
             opt_goto(kPages[*cursor]);
-        } else if (*cursor == 3 || *cursor == 4) {
-            s_confirmKind = (*cursor == 3) ? 2 : 1;
+        } else if (*cursor == 4 || *cursor == 5) {
+            s_confirmKind = (*cursor == 4) ? 2 : 1;
             s_confirmQuit = 1;
             opt_sfx(SFX_TITLE_TYPE02);
         } else {
@@ -1800,6 +1803,102 @@ static int outfit_choices(int character)
     return n;
 }
 
+// ---------------------------------------------------------------------------
+// EXTRAS - the cheats. Locked by default: only the CHEATS row is shown until it
+// is unlocked, and locking it again hides the rest and turns them off. The
+// toggles take effect at once (the game reads them every frame), so they work
+// from the in-game menu without a restart. Which of them are saved: only the
+// unlock itself ([QoL] Cheats); INVINCIBLE and INFINITE AMMO start off every run.
+// ---------------------------------------------------------------------------
+static void page_extras(unsigned int nav)
+{
+    enum { XR_UNLOCK, XR_INV, XR_AMMO, XR_HEAL, XR_ROOM, XR_BACK };
+    int ids[8];
+    int n = 0;
+    ids[n++] = XR_UNLOCK;
+    if (g_bCheatsUnlocked) {
+        ids[n++] = XR_INV;
+        ids[n++] = XR_AMMO;
+        if (s_inGameMenu) {        // these two need a running game
+            ids[n++] = XR_HEAL;
+            ids[n++] = XR_ROOM;
+        }
+    }
+    ids[n++] = XR_BACK;
+
+    s_rowCount = 0;
+    for (int k = 0; k < n; k++) {
+        OptRow* r;
+        switch (ids[k]) {
+        case XR_UNLOCK:
+            r = opt_row("CHEATS", g_bCheatsUnlocked ? "LOCKING HIDES AND TURNS THEM OFF"
+                                                    : "UNLOCK TO SHOW THE CHEAT ROWS");
+            opt_row_value(r, g_bCheatsUnlocked ? "UNLOCKED" : "LOCKED", 1);
+            break;
+        case XR_INV:
+            r = opt_row("INVINCIBLE", "DAMAGE DOES NOTHING. NOT SAVED");
+            opt_row_value(r, g_bCheatInvincible ? "ON" : "OFF", 1);
+            break;
+        case XR_AMMO:
+            r = opt_row("INFINITE AMMO", "THE WEAPON IN HAND STAYS LOADED");
+            opt_row_value(r, g_bCheatInfAmmo ? "ON" : "OFF", 1);
+            break;
+        case XR_HEAL:
+            opt_row("FULL HEALTH", "REFILL YOUR HEALTH NOW");
+            break;
+        case XR_ROOM:
+            opt_row("ROOM SELECT", "PICK ANY ROOM AND JUMP TO IT");
+            break;
+        case XR_BACK:
+            opt_row("BACK", NULL);
+            break;
+        }
+    }
+
+    int* cursor = &s_cursor[PAGE_EXTRAS];
+    opt_move_cursor(cursor, nav);
+    const int cur = (*cursor < n) ? *cursor : n - 1;
+
+    const int step = (nav & NAV_RIGHT) ? 1 : (nav & NAV_LEFT) ? -1 : 0;
+    const int toggle = step != 0 || (nav & NAV_CONFIRM) != 0;
+    switch (ids[cur]) {
+    case XR_UNLOCK:
+        if (toggle) {
+            g_bCheatsUnlocked = !g_bCheatsUnlocked;
+            if (!g_bCheatsUnlocked) {
+                g_bCheatInvincible = false;     // hidden means off
+                g_bCheatInfAmmo = false;
+            }
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
+        break;
+    case XR_INV:
+        if (toggle) { g_bCheatInvincible = !g_bCheatInvincible; opt_sfx(SFX_TITLE_TYPE01); }
+        break;
+    case XR_AMMO:
+        if (toggle) { g_bCheatInfAmmo = !g_bCheatInfAmmo; opt_sfx(SFX_TITLE_TYPE01); }
+        break;
+    case XR_HEAL:
+        if (nav & NAV_CONFIRM) { QolCheats_FullHealth(); opt_sfx(SFX_TITLE_TYPE02); }
+        break;
+    case XR_ROOM:
+        if (nav & NAV_CONFIRM) {
+            g_qolRoomSelectRequest = 1;     // the debug menu opens on its room list
+            s_done = 1;                     // and the OPTIONS menu closes
+            opt_sfx(SFX_TITLE_TYPE02);
+            return;
+        }
+        break;
+    case XR_BACK:
+        if (nav & NAV_CONFIRM) { opt_goto(PAGE_ROOT); return; }
+        break;
+    }
+    if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
+
+    opt_draw_frame("OPTIONS - EXTRAS");
+    opt_draw_rows(*cursor, 288);
+}
+
 static void page_bonus(unsigned int nav)
 {
     s_rowCount = 0;
@@ -1946,6 +2045,7 @@ void game_options_state(void)
         case PAGE_INPUT:   page_input(nav);   break;
         case PAGE_GAME:    page_game(nav);    break;
         case PAGE_BONUS:   page_bonus(nav);   break;
+        case PAGE_EXTRAS:  page_extras(nav);  break;
         default:           page_root(nav);    break;
         }
         Task_sleep(1);
@@ -2105,6 +2205,7 @@ void ingame_options_menu(void)
         case PAGE_DISPLAY: page_display(nav);       break;
         case PAGE_INPUT:   page_input(nav);         break;
         case PAGE_GAME:    page_game(nav);          break;
+        case PAGE_EXTRAS:  page_extras(nav);        break;
         default:           page_root_ingame(nav);   break;
         }
         Task_sleep(1);

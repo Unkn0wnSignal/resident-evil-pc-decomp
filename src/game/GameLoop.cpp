@@ -116,6 +116,7 @@ LAB_00480c33:
             g_itemUseFlags[0] = 0;
             g_itemUseFlags[1] = 0;
             g_PlayerHealthCopy = g_playerEntity.health;
+            QolCheats_FrameStart();     // port-only: EXTRAS > INVINCIBLE
 
             // 0x00480c56-0x00480c65: Check interactive object states
             check_desk_state();
@@ -306,6 +307,7 @@ LAB_00480e89:
                 // g_debugMenuOpen stays 0 while debug features are disabled.
                 if (g_debugMenuOpen == 0) {
                     update_entities();
+                    QolCheats_AfterEntities();  // port-only: EXTRAS > INVINCIBLE
                 }
 
                 if (((g_playerEntity.zoneFlags & 0x20) != 0) ||

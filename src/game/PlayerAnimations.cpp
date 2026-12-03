@@ -4203,6 +4203,17 @@ unsigned char weapon_autoaim_check(void)
 
     if (itemId == ITEM_KNIFE) return 0; // knife has no ammo
     if (itemId == ITEM_FLAMETHROWER) return qty; // flamethrower can have 255 ammo
+    if (g_bCheatsUnlocked && g_bCheatInfAmmo && itemId < ITEM_INGRAM) {
+        // [Cheat] INFINITE AMMO: the gun in hand is topped up to a full clip every
+        // time the game asks whether it may fire. The clip size is the cap the
+        // reload code uses (g_ItemMaxQty of the ammo item), so a reload is never
+        // needed; one made by hand still takes from the reserve as usual.
+        const unsigned char cap = g_ItemMaxQty[(unsigned int)weapon_ammo_item_id(itemId) * 4];
+        if (cap != 0 && cap <= 0x7f && (qty & 0x7f) < cap) {
+            slot[1] = cap;
+            return cap;
+        }
+    }
     if ((qty & 0x7f) != 0) return qty & 0x7f; // limit ammo to 127
 
     if (Flg_ck((int)g_ScenarioFlags, SCENARIO_FLAG_INF_R_LAUNCHER) != 0 && itemId == 10) {

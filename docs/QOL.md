@@ -20,6 +20,7 @@ as before.
 | INPUT | GAME: the nine inputs; OPTIONS: the seven hotkeys; reset rows | same |
 | GAME (17 rows, scrolls) | mode, region, PS1 credits, subtitles, SKIP ANY FMV, Battle Game, Western difficulty, HD mode, then SKIP INTROS, SKIP DOORS (AUTO), QUICK SAVE, QUICK TURN, QUICK KNIFE, SKIP DIALOGUE, RUN IN BACKGROUND | PS1 credits, subtitles, SKIP ANY FMV, SKIP DOORS (AUTO), QUICK SAVE, QUICK TURN, QUICK KNIFE, SKIP DIALOGUE, RUN IN BACKGROUND (mode, region, HD, difficulty and SKIP INTROS are fixed when a game starts) |
 | BONUS | outfits, bonus weapons, UNLOCK ALL | title only (its model preview would overwrite the live player model) |
+| EXTRAS (cheats only) | CHEATS lock row; when unlocked: INVINCIBLE, INFINITE AMMO | the same plus FULL HEALTH and ROOM SELECT (they need a running game) |
 | EXIT GAME | yes / no prompt | yes / no prompt |
 
 Every page scrolls when it has more rows than fit (13): the window follows the
@@ -122,3 +123,23 @@ closes the prompt, as the confirm button does for the highlighted answer. It set
 the cursor's bit in `g_menu_choice_id` and takes the confirm path (`Rendering.cpp`,
 message state 4). The original ignored the cancel button there. It is always on -
 there is no setting for it.
+
+## EXTRAS: cheats (contributed by the other agent; merged into v7)
+
+**OPTIONS > EXTRAS** (title screen and in-game menus). It is a locked submenu: it
+shows one row, **CHEATS**, until you set it to UNLOCKED. Then the rest appear;
+setting it back to LOCKED hides them and turns them off. Only that unlock is
+saved (`[QoL] Cheats`); the cheats themselves start off every run.
+
+| Row | What it does | Live in game |
+| --- | --- | --- |
+| INVINCIBLE | Damage is taken back each frame (the health at the start of the frame is restored after `update_entities()`, before the death check), so enemies, poison and traps do nothing. A scripted instant kill that starts its own death animation is not covered. | yes |
+| INFINITE AMMO | The weapon in hand is topped up to a full clip whenever the game asks whether it may fire (clip size = `g_ItemMaxQty` of its ammo item). Not the knife, the flamethrower or the special weapons, which already have their own rules. | yes |
+| FULL HEALTH | Sets health to the maximum now (in-game menu only). | action |
+| ROOM SELECT | Closes OPTIONS and opens the debug menu on its ROOM CHANGE list (in-game menu only): pick a stage and room, ENTER to jump. | action |
+
+All of them work from the in-game menu without a restart; INVINCIBLE and
+INFINITE AMMO are read every frame. With the cheats unlocked the **F1** debug menu
+(L1 + R1 on a pad) also opens without `[Debug] EnableDebug=1`, so its inventory,
+flag editor and quick-access entries are available too. F11 / F12 (texture viewer,
+collision overlay) still need `EnableDebug`.

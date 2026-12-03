@@ -117,6 +117,11 @@ QuickKnife=0
 ; and a press on a timed page (cutscene dialogue) moves on at once. A held
 ; button does nothing. Also on OPTIONS > GAME.
 SkipDialogue=0
+; 1 = OPTIONS > EXTRAS shows the cheat rows (invincible, infinite ammo, full health,
+; room select). 0 hides them and turns them off. Only this is saved: the cheats
+; themselves start off every run. NOTE: with this on, F1 (L1 + R1 on a pad) also
+; opens the debug menu without [Debug] EnableDebug=1.
+Cheats=0
 ; 1 = keep running when the window is not the one in focus (input is ignored
 ; meanwhile). 0 = pause, as the original does.
 RunInBackground=0

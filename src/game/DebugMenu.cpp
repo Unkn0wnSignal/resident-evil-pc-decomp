@@ -1522,7 +1522,9 @@ static void DebugMenu_DrawMain(void)
 // ============================================================================
 int debug_menu_overlay(void)
 {
-    if (g_debugFeaturesEnabled == 0) {
+    // [Debug] EnableDebug, or the EXTRAS cheats unlocked (OPTIONS > EXTRAS).
+    if (g_debugFeaturesEnabled == 0 && !g_bCheatsUnlocked) {
+        g_qolRoomSelectRequest = 0;
         return 0;
     }
 
@@ -1535,7 +1537,7 @@ int debug_menu_overlay(void)
     s_dbgPrevF1 = f1;
 
     if (g_debugMenuOpen == 0) {
-        if (f1Edge) {
+        if (f1Edge || g_qolRoomSelectRequest) {
             g_debugMenuOpen = 1;
             s_dbgContext = 0;
             s_dbgCursor = 0;
@@ -1549,6 +1551,11 @@ int debug_menu_overlay(void)
                 s_dbgRoom = s_dbgStageRooms[s_dbgStage].count - 1;
             }
             s_dbgPrevKeys = DebugMenu_SampleKeys();
+            if (g_qolRoomSelectRequest) {
+                // EXTRAS > ROOM SELECT: straight onto the room list.
+                g_qolRoomSelectRequest = 0;
+                s_dbgContext = 1;
+            }
         }
         return g_debugMenuOpen;
     }
