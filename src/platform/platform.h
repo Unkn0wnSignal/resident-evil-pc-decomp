@@ -161,6 +161,15 @@ void plat_request_restart(void);
 // close button does, so the normal exit path runs; nothing is relaunched.
 void plat_request_quit(void);
 
+// Port-added: handle `vk` as if that key had just been pressed in the window
+// (Win32: posts WM_KEYDOWN, so OnKeyDown's return-to-title / exit prompt logic
+// runs unchanged for a gamepad hotkey). The Linux build has no such handler.
+void plat_inject_key_down(int vk);
+
+// 1 when the window procedure does not handle the reset key itself, so the game
+// has to poll it (Linux); 0 when it does (Win32's OnKeyDown).
+int plat_keyboard_reset_is_polled(void);
+
 // Size of the desktop the window is on, for filtering the resolution list.
 // FALSE (and 0x0) when it cannot be determined.
 BOOL plat_display_desktop_size(int* width, int* height);

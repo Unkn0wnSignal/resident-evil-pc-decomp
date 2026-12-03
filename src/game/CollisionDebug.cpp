@@ -1,7 +1,7 @@
 // CollisionDebug.cpp - debug-only overlay that draws the room's RDT collision
 // boundaries on top of the pre-rendered background.
 //
-// Starts off; F8 toggles it at runtime (WindowProc.cpp) while debug features
+// Starts off; F12 toggles it at runtime (WindowProc.cpp) while debug features
 // are enabled ([Debug] EnableDebug in config.ini). Not part of the original
 // game; this is a diagnostic
 // for comparing the collision data against the background photo and against
@@ -31,7 +31,7 @@
 #include <cmath>
 
 // Compiled into both configurations; only active while g_debugFeaturesEnabled
-// is set (Globals.h). The F8 toggle (WindowProc) and the [Debug]
+// is set (Globals.h). The F12 toggle (WindowProc) and the [Debug]
 // ShowCollision/CollisionY config reads (main.cpp) are gated with the same
 // flag, and CollisionDebug_Draw early-returns on g_bShowCollisionDebug.
 

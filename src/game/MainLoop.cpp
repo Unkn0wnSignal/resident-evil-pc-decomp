@@ -3,8 +3,20 @@
 // Adapted from Ghidra decompilation
 #include "Globals.h"
 #include "../system/AssetPath.h"
+#include "../system/ConfigFile.h"   // ConfigFile_KeyName
 #include "saturn/SaturnBattle.h"
 #include "../marni/MarniSystem.h"   // MarniHd_PumpDeferred (port-only)
+
+// The reset key's name for the return-to-title / exit prompts; "BUTTON" when the
+// keyboard side is NONE and only the gamepad one is bound.
+static const char* ResetKeyLabel(char* buf, size_t size)
+{
+    if (g_QolHotkeys[HK_RESET] == 0) {
+        snprintf(buf, size, "BUTTON");
+        return buf;
+    }
+    return ConfigFile_KeyName(g_QolHotkeys[HK_RESET], buf, size);
+}
 
 // 0x00470750 - declared in SpriteRenderer.h; the signature must match that
 // definition exactly (see the stub-overload note on display_room_camera_bg).
@@ -49,6 +61,9 @@ int main_loop(void)
     // 0x00428ee0: Frame startup - input update
     InputUpdate();
     PlayerPad_Update();
+
+    // [QoL] hotkeys that work on every screen (CRT, FPS counter).
+    QolHotkeys_Update();
 
     // 0x00428eff: Check for special key combination (F9/F10/F11 scan codes)
     // Only fires when no message is currently displayed (bit 0x80 of g_menu_choice_id = message active)
@@ -110,13 +125,17 @@ int main_loop(void)
             sprintf(PRINT_TEXT_BUFFER, "RETURN TITLE");
             PrintText8x14(0x46, 100, 128, 1);
 
-            sprintf(PRINT_TEXT_BUFFER, "F9");
+            ResetKeyLabel(PRINT_TEXT_BUFFER, 16);
             PrintText8x14(0x8c, 0x78, 128, 1);
 
             sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
             PrintText8x14(0x1c, 0xa0, 128, 1);
         } else {
-            sprintf(PRINT_TEXT_BUFFER, "Press F9 to abort game and return to");
+            {
+                char resetKey[16];
+                ResetKeyLabel(resetKey, sizeof(resetKey));
+                sprintf(PRINT_TEXT_BUFFER, "Press %s to abort game and return to", resetKey);
+            }
             PrintText8x14(16, 100, 128, 1);
 
             sprintf(PRINT_TEXT_BUFFER, "title screen.");
@@ -157,13 +176,17 @@ int main_loop(void)
             sprintf(PRINT_TEXT_BUFFER, "EXIT GAME");
             PrintText8x14(0x5a, 100, 128, 1);
 
-            sprintf(PRINT_TEXT_BUFFER, "F9");
+            ResetKeyLabel(PRINT_TEXT_BUFFER, 16);
             PrintText8x14(0x8c, 0x78, 128, 1);
 
             sprintf(PRINT_TEXT_BUFFER, "(CANCEL: OTHER KEY)");
             PrintText8x14(0x1c, 0xa0, 128, 1);
         } else {
-            sprintf(PRINT_TEXT_BUFFER, "Press F9 to exit game and return");
+            {
+                char resetKey[16];
+                ResetKeyLabel(resetKey, sizeof(resetKey));
+                sprintf(PRINT_TEXT_BUFFER, "Press %s to exit game and return", resetKey);
+            }
             PrintText8x14(16, 100, 128, 1);
 
             sprintf(PRINT_TEXT_BUFFER, "to desktop.");
@@ -500,6 +523,9 @@ _post:
         draw_rect(&g_window_rect, 0, 0);
         StMask(1, 1);
     }
+
+    // [QoL] FPS counter and the short on-screen messages, last, so they sit on top.
+    QolOverlay_Draw();
 
     // 0x0042a0d0: Frame timing + present governor
     FrameRateGovernor();

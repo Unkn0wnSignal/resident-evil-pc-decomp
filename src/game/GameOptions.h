@@ -6,12 +6,15 @@
 // (below) takes the place of the original's option screen (OptionsMenu.cpp,
 // 0x004761b0), which stays in the tree but is no longer opened.
 //
-// Four pages, drawn in the 8x8 font on a black screen:
+// Four pages, drawn in the 8x8 font on a black screen. A page with more rows than
+// fit (GAME has 17) scrolls:
 //
-//   DISPLAY  window mode, resolution, vsync
-//   INPUT    every control, for the keyboard and for the gamepad
-//   GAME     the [Game] keys of config.ini and the asset region; an entry
-//            whose assets are not installed cannot be selected
+//   DISPLAY  window mode, resolution, vsync, the PS1 look, SHOW FPS
+//   INPUT    every control and hotkey, for the keyboard and for the gamepad
+//   GAME     the [Game] keys of config.ini and the asset region (an entry whose
+//            assets are not installed cannot be selected), then the port's
+//            quality-of-life switches (skip intros / doors, quick save, quick
+//            turn, quick knife, run in background)
 //   BONUS    the outfit each playable character wears (with the model shown
 //            beside the list) and the bonus weapons a new game starts with
 //
@@ -24,6 +27,12 @@ void game_options_state(void);
 // TitleScreen.cpp: makes the next title_state open on its menu, cursor on
 // OPTIONS, instead of on PRESS START BUTTON.
 void title_resume_on_menu(void);
+
+// TitleScreen.cpp: the same, with the cursor on EXIT GAME (the NO of its prompt).
+void title_resume_on_exit(void);
+
+// The title's EXIT GAME row: a YES / NO prompt screen, chained from title_state.
+void game_exit_prompt_state(void);
 
 // GameLoop.cpp check_menus_state: the in-game options (DISPLAY, INPUT, BACK TO
 // TITLE), opened by the original's OPTIONS chord instead of options_menu.

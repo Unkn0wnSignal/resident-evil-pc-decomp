@@ -2062,8 +2062,12 @@ static void player_state_init(void) // 0x00494eb0
 // entry would fault with no clue which index was missing, so these log the index
 // and return instead. Drop the guard once the table is complete.
 // ----------------------------------------------------------------------------
+static void quick_knife_step(void);     // [QoL] defined with the quick knife block below
+
 static void player_dispatch_anim_fn(unsigned int index)
 {
+    quick_knife_step();         // [QoL] quick knife: input bits for the sequence in progress
+
     // Sega Saturn, the Tick's stage: entry 44 (the bitten machine) is GAME2's own
     // (0x0606FF78) - hurt first, decapitated when the Tick says so.
     if (index == 44 && g_bSaturnMode && saturn_tick_player_bitten()) {
@@ -3127,6 +3131,115 @@ static void player_door_open_sequence(void)      // 0x00457390
 }
 
 // ============================================================================
+// [QoL] Quick knife - one button: slash with the knife, then the weapon is back.
+// ============================================================================
+// Port-added ([QoL] QuickKnife=1; the QUICK KNIFE hotkey, L2 on the pad by
+// default - OPTIONS > INPUT). Done the way the player would do it by hand, so
+// everything the knife normally does (animation, sound, hit test, auto-aim) is
+// the game's own:
+//
+//   1. swap the knife in - the two calls the pause menu makes when you equip
+//      something: menu_update_equipped_weapon() (equippedWeaponId from the slot,
+//      plus its sound bank) and LoadEquippedWeaponAnimation() (the weapon's model
+//      and animation files);
+//   2. hold the aim bit (0x100) until the knife is drawn (behaviour 0x13), pulse
+//      the attack bit (0x40) once so behaviour 0x14 swings, and hold aim until the
+//      swing is over and the knife is back in its hold;
+//   3. let the aim bit go: the knife holsters (0x15) and the player is free again;
+//   4. swap the previous weapon back in, the same two calls.
+//
+// The two swaps read the weapon files from disk, as they do from the pause menu,
+// so expect a short hitch on each. If the player is hit, a script takes over, or
+// 240 frames pass, the sequence ends at once and the weapon is put back. Quick
+// save is refused while it runs (QuickKnife_Active), so a save never holds the
+// knife as the "equipped" weapon.
+extern void menu_update_equipped_weapon(void);      // MainMenu.cpp, 0x00463ec0
+
+enum { QK_OFF = 0, QK_DRAW, QK_SWING, QK_SWINGING, QK_HOLSTER };
+static int          s_qkState = QK_OFF;
+static int          s_qkFrames = 0;
+static unsigned char s_qkPrevEquipped = 0;      // g_EquippedItemId (slot + 1) before the swap, 0 = nothing equipped
+static unsigned char s_qkKnifeEquipped = 0;     // g_EquippedItemId once the knife is in
+
+int QuickKnife_Active(void)
+{
+    return s_qkState != QK_OFF;
+}
+
+// The inventory slot (+ 1, the g_EquippedItemId convention) holding the knife, 0 if none.
+static int qk_knife_slot(void)
+{
+    const unsigned char* slots = (const unsigned char*)g_ItemSlotsPointer;
+    if (slots == NULL) return 0;
+    for (unsigned int i = 0; i < (unsigned int)g_TotalHeldItems && i < 16; i++) {
+        if (slots[i * 2] == ITEM_KNIFE) return (int)i + 1;
+    }
+    return 0;
+}
+
+static void qk_equip(unsigned char slotPlusOne)
+{
+    g_EquippedItemId = slotPlusOne;
+    menu_update_equipped_weapon();
+    LoadEquippedWeaponAnimation(g_playerEntity.equippedWeaponId, 0xe,
+                                (unsigned int)(unsigned int*)g_animationBuffer,
+                                (unsigned int)(unsigned int*)g_animObjectBuffer);
+}
+
+// End the sequence and put the weapon back - unless the player changed it
+// themselves meanwhile (the pause menu): then their choice stands.
+static void qk_finish(void)
+{
+    const unsigned char f = g_playerEntity.animFrameId;
+    const unsigned char b = g_playerEntity.action_behavior;
+    if (f == 4 && b >= 0x12 && b <= 0x16) {         // still in the knife states: stand the player down
+        g_playerEntity.animFrameId     = 0;
+        g_playerEntity.action_behavior = 0;
+        g_playerEntity.action_state    = 0;
+    }
+    if (g_EquippedItemId == s_qkKnifeEquipped && s_qkPrevEquipped != s_qkKnifeEquipped) {
+        qk_equip(s_qkPrevEquipped);
+    }
+    s_qkState = QK_OFF;
+}
+
+// Called every frame from player_dispatch_anim_fn, before the frame's handler:
+// feeds the input bits the sequence needs and watches for its end.
+static void quick_knife_step(void)
+{
+    if (s_qkState == QK_OFF) return;
+
+    const unsigned char f = g_playerEntity.animFrameId;
+    const unsigned char b = g_playerEntity.action_behavior;
+    const int knifeFamily = (f == 4 && b >= 0x12 && b <= 0x16);
+    s_qkFrames++;
+
+    // Hit, a script, a door, or just taking too long: give the weapon back now.
+    if (s_qkFrames > 240 || (!knifeFamily && f != 0)) {
+        qk_finish();
+        return;
+    }
+
+    switch (s_qkState) {
+    case QK_DRAW:                                    // aim until the knife is drawn and held
+        g_PlayerDpadHeld |= 0x100;
+        if (f == 4 && b == 0x13) s_qkState = QK_SWING;
+        break;
+    case QK_SWING:                                   // one attack pulse
+        g_PlayerDpadHeld |= 0x100 | 0x40;
+        if (b == 0x14) s_qkState = QK_SWINGING;
+        break;
+    case QK_SWINGING:                                // keep aiming until the swing is over
+        g_PlayerDpadHeld |= 0x100;
+        if (f == 4 && b == 0x13) s_qkState = QK_HOLSTER;
+        break;
+    default:                                         // QK_HOLSTER: aim is let go, the knife puts itself away
+        if (f == 0) qk_finish();
+        break;
+    }
+}
+
+// ============================================================================
 // [QoL] Quick turn - Down + Run spins the player 180 degrees.
 // ============================================================================
 // Port-added ([QoL] QuickTurn=1, no original address). The chord is Down held
@@ -3256,6 +3369,26 @@ static void player_input_to_behavior(void)
             g_playerEntity.action_state    = 0;
         }
         return;
+    }
+
+    // [QoL] quick knife: the hotkey was pressed (QolHotkeys_Update leaves a short-lived
+    // request) and the player can act. Swap the knife in and start aiming this frame.
+    if (g_bQolQuickKnife && g_iQolQkRequest > 0 && s_qkState == QK_OFF) {
+        g_iQolQkRequest = 0;
+        const int knifeSlot = qk_knife_slot();
+        if (knifeSlot == 0) {
+            Qol_Toast("NO KNIFE");
+        } else {
+            s_qkPrevEquipped = g_EquippedItemId;
+            if (g_playerEntity.equippedWeaponId != ITEM_KNIFE) {
+                qk_equip((unsigned char)knifeSlot);
+            }
+            s_qkKnifeEquipped = g_EquippedItemId;
+            s_qkState = QK_DRAW;
+            s_qkFrames = 0;
+            held |= 0x100;                  // the aim branch below takes it from here
+            g_PlayerDpadHeld |= 0x100;
+        }
     }
 
     // 0x004957c6: aim button. Two ranges of equippedWeaponId select the same

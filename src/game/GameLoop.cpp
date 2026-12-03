@@ -246,7 +246,7 @@ LAB_00480d7c:
                     }
                 }
 
-                // Debug: F6 toggles the in-game texture viewer overlay. The
+                // Debug: F11 toggles the in-game texture viewer overlay. The
                 // overlay draws through the pending-sprite queue each frame
                 // (FrameRateGovernor flushes it with the rest of the frame)
                 // and freezes the player by blanking the pad state.

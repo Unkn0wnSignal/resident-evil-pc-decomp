@@ -1,0 +1,8 @@
+// Game.rc - the executable's icon (Windows build only; Game.vcxproj compiles it).
+//
+// Port-added. The window class asks for resource 103 (main.cpp,
+// MAKEINTRESOURCEA(103)); the lowest-numbered icon in an executable is also the
+// one Explorer shows for the .exe, and this is the only one. res/portrait.ico
+// carries 16, 32, 48, 64, 128 and 256 px images, so the taskbar, the title bar,
+// Alt+Tab and the file list each get a size drawn for them.
+103 ICON "portrait.ico"

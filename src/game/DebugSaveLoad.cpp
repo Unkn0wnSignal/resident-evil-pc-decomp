@@ -36,9 +36,11 @@
 #include "../Globals.h"
 #include "../DebugPrint.h"
 #include "../system/AssetPath.h"
-#include "../platform/platform.h"     // plat_key_state (QuickSave_Update)
+#include "../platform/platform.h"     // plat_key_state, plat_time_ms
+#include "../system/ConfigFile.h"      // ConfigFile_SaveQol
 #include "saturn/SaturnBattle.h"
 #include <cstdio>
+#include <cstdarg>
 #include <cstring>
 
 // ============================================================================
@@ -227,38 +229,163 @@ int DebugQuick_LoadSlot(int slot)
 }
 
 // ============================================================================
-// [QoL] QuickSave - F5 saves, F7 loads, anywhere the player is in control.
+// [QoL] hotkeys, on-screen messages, FPS counter and quick saves
 // ============================================================================
-// Port-added (config.ini [QoL] QuickSave=1). A thin front end on the slot
-// save/load above, which the F1 debug menu already drives: it needs no debug
-// features, and it uses a slot of its own (savedat100.dat) outside the 16 the
-// save screen lists, so it never overwrites or shows up among the real saves.
+// Port-added; none of it has an original address.
 //
-// Differences from a typewriter save:
-//   * it costs no ink ribbon and does not count towards the ending's save
-//     counter (the live counter is put back after the write);
-//   * the room script / enemy state is not part of the file, so a quick load
-//     re-enters the saved room the way any load does: enemies restart from the
-//     room's initial state, at the position and facing you saved in.
-// Keyboard only for now: F9 is already the soft reset, so F5/F7 are the pair.
-#define QUICKSAVE_SLOT          99      // -> savedat100.dat
-#define QUICKSAVE_TOAST_FRAMES  75
+// HOTKEYS ([Hotkeys] in config.ini, rebindable on OPTIONS > INPUT; the defaults
+// are F2 CRT, F3 FPS, F5 quick save, F9 quick load, F6 / F7 quick slot -/+, F8
+// reset). F1 is the debug menu; F10 is left alone because Windows treats it as
+// the window-menu key. A hotkey only counts while the window has focus.
+//
+// QUICK SAVE ([QoL] QuickSave=1): ten slots, savedat100.dat .. savedat109.dat.
+// The save screen lists savedat1..16, so these never overwrite or appear among
+// the real saves, and the real save system is untouched. A quick save costs no
+// ink ribbon and does not count towards the ending's save counter (the live
+// counter is put back after the write). The room script and enemy state are not
+// in the file, so a quick load re-enters the saved room like any load: enemies
+// restart from the room's initial state, at the position and facing you saved.
+
+// --- toast ------------------------------------------------------------------
+static char  s_toastText[64] = "";
+static DWORD s_toastUntilMs = 0;
+
+void Qol_Toast(const char* fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(s_toastText, sizeof(s_toastText), fmt, args);
+    va_end(args);
+    s_toastUntilMs = plat_time_ms() + 2200;
+    if (s_toastUntilMs == 0) s_toastUntilMs = 1;
+}
+
+// --- FPS counter -------------------------------------------------------------
+// Counts main_loop calls: one game tick and one drawn frame each, 30 a second
+// in the game and 60 in menus, whatever the display's refresh is.
+static int   s_fpsFrames = 0;
+static DWORD s_fpsSinceMs = 0;
+static int   s_fpsShown = 0;
+
+void QolOverlay_Draw(void)
+{
+    const DWORD now = plat_time_ms();
+
+    s_fpsFrames++;
+    if (s_fpsSinceMs == 0) s_fpsSinceMs = now;
+    if (now - s_fpsSinceMs >= 500) {
+        s_fpsShown = (int)((s_fpsFrames * 1000 + (int)(now - s_fpsSinceMs) / 2) /
+                           (int)(now - s_fpsSinceMs));
+        s_fpsFrames = 0;
+        s_fpsSinceMs = now;
+    }
+
+    if (g_bQolShowFps) {
+        sprintf(PRINT_TEXT_BUFFER, "FPS %d", s_fpsShown);
+        PrintText8x8(264, 8, 0, 0);
+    }
+    if (s_toastUntilMs != 0) {
+        if ((int)(s_toastUntilMs - now) > 0) {
+            sprintf(PRINT_TEXT_BUFFER, "%s", s_toastText);
+            PrintText8x8(8, 8, 0, 0);
+        } else {
+            s_toastUntilMs = 0;
+        }
+    }
+}
+
+// --- hotkey polling ------------------------------------------------------------
+// The pad half of a hotkey. A pad bit that a game input has been bound to does
+// not count (the button would do both), and neither does an unfocused window.
+static int PadHotkeyDown(int which)
+{
+    const int bit = QolPadHotkeyBit(which);
+    if (bit < 0 || !g_bPadConnected || !g_bWindowFocused) return 0;
+    if (g_JoyRemapTbl[1][bit] != 0) return 0;
+    return (read_sidewinder_pad() >> bit) & 1;
+}
+
+static int HotkeyDown(int which)
+{
+    return ((plat_key_state(g_QolHotkeys[which]) & 0x8000) != 0) || PadHotkeyDown(which);
+}
+
+// Called once per main_loop: the hotkeys that work on every screen.
+void QolHotkeys_Update(void)
+{
+    static int prevCrt = 0, prevFps = 0, prevReset = 0, prevResetKey = 0, prevKnife = 0;
+    if (!g_bWindowFocused) { prevCrt = prevFps = prevReset = prevResetKey = prevKnife = 1; return; }   // no edge on regaining focus
+    const int capturing = Options_IsCapturing();     // a key is being bound: nothing may act on it
+
+    // RESET on the pad: the keyboard key is handled by the window itself
+    // (OnKeyDown), so only the pad half is polled here, and it feeds the same
+    // handler: first press opens the "return to title / exit" prompt, a second
+    // one confirms, any other key cancels - exactly as with the key.
+    const int reset = PadHotkeyDown(HK_RESET);
+    if (reset && !prevReset && !capturing) {
+        plat_inject_key_down(QOL_VK_PAD_RESET);
+    }
+    prevReset = reset;
+
+    // Where the window does not handle the reset key itself (Linux), poll it.
+    if (plat_keyboard_reset_is_polled() && g_QolHotkeys[HK_RESET] != 0) {
+        const int resetKey = (plat_key_state(g_QolHotkeys[HK_RESET]) & 0x8000) != 0;
+        if (resetKey && !prevResetKey && !capturing) plat_inject_key_down(QOL_VK_PAD_RESET);
+        prevResetKey = resetKey;
+    }
+
+    // QUICK KNIFE: a press leaves a request that stays valid for a few frames; the
+    // player code takes it the first frame it can act (PlayerAnimations.cpp).
+    const int knife = HotkeyDown(HK_QKNIFE);
+    if (knife && !prevKnife && g_bQolQuickKnife && !capturing) {
+        g_iQolQkRequest = 8;
+    } else if (g_iQolQkRequest > 0) {
+        g_iQolQkRequest--;
+    }
+    prevKnife = knife;
+
+    const int crt = HotkeyDown(HK_CRT);
+    const int fps = HotkeyDown(HK_FPS);
+    const int crtEdge = crt && !prevCrt;
+    const int fpsEdge = fps && !prevFps;
+    prevCrt = crt;
+    prevFps = fps;
+
+    if (crtEdge && !capturing) {
+        g_iPostCrt = g_iPostCrt ? 0 : 1;
+        if (g_bPostChainActive || !g_iPostCrt) {
+            Qol_Toast("CRT %s", g_iPostCrt ? "ON" : "OFF");
+        } else {
+            Qol_Toast("CRT ON (NEEDS A RESTART)");
+        }
+        ConfigFile_SaveQol();
+    }
+    if (fpsEdge && !capturing) {
+        g_bQolShowFps = !g_bQolShowFps;
+        Qol_Toast("FPS COUNTER %s", g_bQolShowFps ? "ON" : "OFF");
+        ConfigFile_SaveQol();
+    }
+}
+
+// --- quick saves -----------------------------------------------------------------
+#define QUICKSAVE_SLOT_BASE     99      // slot index -> savedat100.dat
+#define QUICKSAVE_SLOT_COUNT    10
 #define QUICKSAVE_COOLDOWN      90
 
-static int         s_qsPrevF5 = 0;
-static int         s_qsPrevF7 = 0;
-static int         s_qsToast = 0;
-static int         s_qsCooldown = 0;
-static const char* s_qsToastText = "";
+static int s_qsSlot = 0;                // 0..9, shown as 1..10
+static int s_qsPrev[4] = { 1, 1, 1, 1 };
+static int s_qsCooldown = 0;
 
-// 1 when the quick slot holds something DebugQuick_LoadSlot would accept. The
-// load machine fades to black BEFORE it restores the file, so a refusal there
-// would strand a black screen: everything that can refuse is checked up front.
-static int QuickSave_FileUsable(void)
+static int QuickSave_SlotIndex(void) { return QUICKSAVE_SLOT_BASE + s_qsSlot; }
+
+// 1 when the slot holds something DebugQuick_LoadSlot would accept. The load
+// machine fades to black BEFORE it restores the file, so a refusal there would
+// strand a black screen: everything that can refuse is checked up front.
+static int QuickSave_FileUsable(int slotIndex)
 {
     char fileBuffer[DBG_SAVE_FILE_SIZE + 8];
     char path[512];
-    sprintf(path, "%ssavedat%d.dat", GetSaveRoot(), QUICKSAVE_SLOT + 1);
+    sprintf(path, "%ssavedat%d.dat", GetSaveRoot(), slotIndex + 1);
     const int fileSize = ReadSaveFile(path, fileBuffer);
     if (fileSize < 0x200) return 0;
     if (!g_bDcMode && (((unsigned char)fileBuffer[0x233] & 3) != DC_DIFFICULTY_STANDARD)) return 0;
@@ -274,48 +401,51 @@ static int QuickSave_PlayerFree(void)
     if ((g_main_state_flags & (MSF_MENU_ACTIVE | MSF_ROOM_TRANSITION | MSF_PLAYER_DEAD)) != 0) return 0;
     if (g_openMenuFlag != 0 || g_loadSaveStateFlag != 0) return 0;
     if (g_debugMenuOpen != 0 || g_debugOpenLoadScreenFlag != 0) return 0;
+    if (QuickKnife_Active()) return 0;      // the knife is "equipped" only for the length of the slash
     return 1;
 }
 
-// Called once per gameplay frame from game_loop. Draws the little confirmation
-// text too, so it has to run where the frame's sprites can still be queued.
+// Called once per gameplay frame from game_loop.
 void QuickSave_Update(void)
 {
     if (!g_bQolQuickSave) return;
 
-    const int f5 = (plat_key_state(VK_F5) & 0x8000) != 0;
-    const int f7 = (plat_key_state(VK_F7) & 0x8000) != 0;
-    const int f5Edge = f5 && !s_qsPrevF5;
-    const int f7Edge = f7 && !s_qsPrevF7;
-    s_qsPrevF5 = f5;
-    s_qsPrevF7 = f7;
-
+    const int now[4] = { HotkeyDown(HK_QSAVE), HotkeyDown(HK_QLOAD),
+                         HotkeyDown(HK_QSLOT_PREV), HotkeyDown(HK_QSLOT_NEXT) };
+    int edge[4];
+    for (int i = 0; i < 4; i++) {
+        edge[i] = now[i] && !s_qsPrev[i] && g_bWindowFocused;
+        s_qsPrev[i] = now[i];
+    }
     if (s_qsCooldown > 0) s_qsCooldown--;
 
-    if (s_qsCooldown == 0 && (f5Edge || f7Edge) && QuickSave_PlayerFree()) {
-        if (f5Edge) {
-            const unsigned char counter = g_SavesCounter;
-            DebugQuick_SaveSlot(QUICKSAVE_SLOT);
-            g_SavesCounter = counter;
-            s_qsToastText = QuickSave_FileUsable() ? "QUICK SAVED" : "QUICK SAVE FAILED";
-            s_qsToast = QUICKSAVE_TOAST_FRAMES;
-            s_qsCooldown = 15;
-        } else if (QuickSave_FileUsable()) {
-            g_debugLoadSlot = QUICKSAVE_SLOT;
-            g_debugOpenLoadScreenFlag = 1;      // game_loop fades out, restores, restarts
-            s_qsToastText = "";
-            s_qsToast = 0;
-            s_qsCooldown = QUICKSAVE_COOLDOWN;
-        } else {
-            s_qsToastText = "NO QUICK SAVE";
-            s_qsToast = QUICKSAVE_TOAST_FRAMES;
-            s_qsCooldown = 15;
-        }
+    // F6 / F7: pick the slot. Allowed whenever the game is running.
+    if (edge[2] || edge[3]) {
+        s_qsSlot = (s_qsSlot + QUICKSAVE_SLOT_COUNT + (edge[3] ? 1 : -1)) % QUICKSAVE_SLOT_COUNT;
+        Qol_Toast("QUICK SLOT %d (%s)", s_qsSlot + 1,
+                  QuickSave_FileUsable(QuickSave_SlotIndex()) ? "USED" : "EMPTY");
+        return;
     }
 
-    if (s_qsToast > 0) {
-        s_qsToast--;
-        sprintf(PRINT_TEXT_BUFFER, "%s", s_qsToastText);
-        PrintText8x8(8, 8, 0, 0);
+    if (s_qsCooldown != 0 || (!edge[0] && !edge[1]) || !QuickSave_PlayerFree()) return;
+
+    if (edge[0]) {
+        const unsigned char counter = g_SavesCounter;
+        DebugQuick_SaveSlot(QuickSave_SlotIndex());
+        g_SavesCounter = counter;
+        if (QuickSave_FileUsable(QuickSave_SlotIndex())) {
+            Qol_Toast("QUICK SAVED (SLOT %d)", s_qsSlot + 1);
+        } else {
+            Qol_Toast("QUICK SAVE FAILED (SLOT %d)", s_qsSlot + 1);
+        }
+        s_qsCooldown = 15;
+    } else if (QuickSave_FileUsable(QuickSave_SlotIndex())) {
+        g_debugLoadSlot = QuickSave_SlotIndex();
+        g_debugOpenLoadScreenFlag = 1;      // game_loop fades out, restores, restarts
+        Qol_Toast("QUICK LOADING (SLOT %d)", s_qsSlot + 1);
+        s_qsCooldown = QUICKSAVE_COOLDOWN;
+    } else {
+        Qol_Toast("SLOT %d IS EMPTY", s_qsSlot + 1);
+        s_qsCooldown = 15;
     }
 }

@@ -15,6 +15,19 @@ void OnKeyDown(HWND hwnd, WPARAM wparam)
 	bool bBlocked;
 	DWORD now;
 
+	// Port-added: the return-to-title / exit-game key (the original's F9) is the
+	// [Hotkeys] Reset key, F8 by default. Everything below keeps its original
+	// F9 logic by treating that key as F9. The real F9 is the quick-load key
+	// now, so it counts as any other key (it just clears an open prompt).
+	// While OPTIONS > INPUT waits for a key to bind, the reset key is just a key.
+	const bool isResetKey = (wparam == QOL_VK_PAD_RESET) ||
+	                        (g_QolHotkeys[HK_RESET] != 0 && wparam == g_QolHotkeys[HK_RESET]);
+	if (isResetKey && !Options_IsCapturing()) {
+		wparam = VK_F9;
+	} else if (isResetKey || wparam == VK_F9) {
+		wparam = 0;
+	}
+
 	switch (wparam) {
 	case VK_F1: // 0x70
 		g_F1DebugMode++;
@@ -105,10 +118,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             g_bWindowFocused = FALSE;
             if (LOWORD(wParam) == WA_INACTIVE) {
                 // 0x004411f4: Window deactivated
-                if (!g_bIsSoftwareRendering && g_mciVideoDeviceID == 1) {
-                    g_bMCIVideoEvent = TRUE;
+                if (!g_bQolRunInBackground) {
+                    if (!g_bIsSoftwareRendering && g_mciVideoDeviceID == 1) {
+                        g_bMCIVideoEvent = TRUE;
+                    }
+                    PauseSounds();
                 }
-                PauseSounds();
             } else {
                 // Window activated
                 g_bWindowFocused = TRUE;
@@ -158,21 +173,22 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             if (wParam == VK_SNAPSHOT) {
                 CreateTimestampedLogFile();
             }
-            // Not in the original: F8 toggles the collision boundary overlay.
+            // Not in the original: F12 toggles the collision boundary overlay
+            // (it was F8 before F8 became the reset key).
             // Handled on KEYUP like PrintScreen above, because WM_KEYDOWN
             // autorepeats while the key is held and would flip the toggle
             // every repeat. Only while debug features are enabled
             // ([Debug] EnableDebug in config.ini).
-            else if (wParam == VK_F8) {
+            else if (wParam == VK_F12) {
                 if (g_debugFeaturesEnabled) {
                     g_bShowCollisionDebug = g_bShowCollisionDebug ? FALSE : TRUE;
                 }
             }
-            // Not in the original: debug helpers. F6 requests the texture
+            // Not in the original: debug helpers. F11 requests the texture
             // viewer overlay. Also KEYUP (single-fire, no autorepeat); the
             // game loop consumes the flags. Only while debug features are
             // enabled.
-            else if (wParam == VK_F6) {
+            else if (wParam == VK_F11) {
                 if (g_debugFeaturesEnabled) {
                     g_debugTextureViewerFlag = 1;
                 }

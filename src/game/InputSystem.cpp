@@ -35,7 +35,7 @@ static const DWORD s_padDefaultXInput[32] = {
     0x0800,   // 15  Start      inventory
     0x0000,   // 16  LS click
     0x0000,   // 17  RS click
-    0x0040,   // 18  LT         run
+    0x0000,   // 18  LT         free: the QUICK KNIFE hotkey (OPTIONS > INPUT) lives here
     0x0008,   // 19  RT         aim
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
@@ -53,7 +53,7 @@ static const DWORD s_padDefaultGeneric[32] = {
     0x0800,   // 11  button 4   triangle    inventory
     0x0008,   // 12  button 5   L1          aim
     0x0008,   // 13  button 6   R1          aim
-    0x0040,   // 14  button 7   L2          run
+    0x0000,   // 14  button 7   L2          free: the QUICK KNIFE hotkey (OPTIONS > INPUT) lives here
     0x0008,   // 15  button 8   R2          aim
     0x0900,   // 16  button 9   share       options
     0x0800,   // 17  button 10  options     inventory
@@ -61,6 +61,41 @@ static const DWORD s_padDefaultGeneric[32] = {
     0x0000,   // 19  button 12  R3
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+
+// ============================================================================
+// Pad hotkeys ([PadHotkeys], OPTIONS > INPUT): which pad mask bit L3 and R3 are.
+// The XInput / SDL layout has them at 16 / 17 (stick clicks, unbound by default);
+// a WinMM / HID pad (a DualShock 4 plugged straight in) at 18 / 19. With no pad
+// connected the XInput numbering is assumed.
+// ============================================================================
+int QolPadL3Bit(void)
+{
+	return (MarniXInput::IsConnected() || !g_bPadConnected) ? 16 : 18;
+}
+
+// L2: the left trigger on an XInput / SDL pad (bit 18), button 7 on a HID pad (bit 14).
+int QolPadL2Bit(void)
+{
+	return (MarniXInput::IsConnected() || !g_bPadConnected) ? 18 : 14;
+}
+
+int QolPadR3Bit(void)
+{
+	return QolPadL3Bit() + 1;
+}
+
+int QolPadHotkeyBit(int hotkey)
+{
+	if (hotkey < 0 || hotkey >= HK_COUNT) return -1;
+	const int v = g_QolPadHotkeys[hotkey];
+	if (v == QOL_PADHK_DEFAULT) {
+		if (hotkey == HK_QSAVE) return QolPadL3Bit();
+		if (hotkey == HK_QLOAD) return QolPadR3Bit();
+		if (hotkey == HK_QKNIFE) return QolPadL2Bit();
+		return -1;
+	}
+	return (v >= 0 && v < 32) ? v : -1;
+}
 
 // ============================================================================
 // InstallPadDefaultBindings - give a pad a usable layout out of the box.
@@ -148,6 +183,10 @@ DWORD ReadPadBoth(void)
 		g_PadBtnWord |= tmp;
 	}
 	if (g_DisablePad != 0) {
+		return 0;
+	}
+	// [QoL] RunInBackground: an unfocused window gets no input.
+	if (g_bQolRunInBackground && !g_bWindowFocused) {
 		return 0;
 	}
 	return g_PadBtnWord;

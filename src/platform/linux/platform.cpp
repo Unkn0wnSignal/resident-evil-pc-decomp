@@ -36,6 +36,8 @@ static SDL_Scancode VkToScancode(int vk)
     if (vk >= '0' && vk <= '9')  return (SDL_Scancode)(SDL_SCANCODE_1 + (vk - '0'));
 
     switch (vk) {
+    case 0x08:        return SDL_SCANCODE_BACKSPACE;   // clears a hotkey binding
+    case 0x2E:        return SDL_SCANCODE_DELETE;      // ditto
     case VK_SHIFT:    return SDL_SCANCODE_LSHIFT;
     case VK_CONTROL:  return SDL_SCANCODE_LCTRL;
     case VK_RETURN:   return SDL_SCANCODE_RETURN;
@@ -47,11 +49,17 @@ static SDL_Scancode VkToScancode(int vk)
     case VK_DOWN:     return SDL_SCANCODE_DOWN;
     case VK_SNAPSHOT: return SDL_SCANCODE_PRINTSCREEN;
     case VK_F1:       return SDL_SCANCODE_F1;
+    case VK_F2:       return SDL_SCANCODE_F2;
+    case VK_F3:       return SDL_SCANCODE_F3;
+    case VK_F4:       return SDL_SCANCODE_F4;
     case VK_F5:       return SDL_SCANCODE_F5;
     case VK_F6:       return SDL_SCANCODE_F6;
     case VK_F7:       return SDL_SCANCODE_F7;
     case VK_F8:       return SDL_SCANCODE_F8;
     case VK_F9:       return SDL_SCANCODE_F9;
+    case VK_F10:      return SDL_SCANCODE_F10;
+    case VK_F11:      return SDL_SCANCODE_F11;
+    case VK_F12:      return SDL_SCANCODE_F12;
     default:          return SDL_SCANCODE_UNKNOWN;
     }
 }

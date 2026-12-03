@@ -38,7 +38,10 @@ extern void SetLightMatrix(MATRIX* m);
 #define OPT_ROW_PITCH    13
 #define OPT_HELP_Y       212
 #define OPT_HINT_Y       226
-#define OPT_MAX_ROWS     14
+#define OPT_MAX_ROWS     24
+// Rows that fit between the first row and the help line. A page with more than
+// this scrolls (opt_draw_rows); one with fewer looks exactly as it always did.
+#define OPT_VISIBLE_ROWS 13
 // With HD textures and the HD 8x8 font (HdText.h), the menu's text is drawn at
 // this fraction of the HD font's normal size; the pixel font is unchanged.
 #define OPT_HD_TEXT_SIZE 0.8f
@@ -90,11 +93,14 @@ enum {
 // ---------------------------------------------------------------------------
 static int s_page = PAGE_ROOT;
 static int s_cursor[PAGE_COUNT];
+static int s_scrollTop[PAGE_COUNT];   // first visible row of a page too long to fit
 static int s_done = 0;
 static int s_inGameMenu = 0;          // 1 = the in-game OPTIONS: no PS1-look rows, no restart
 static int s_confirmQuit = 0;         // EXIT GAME prompt: 0 off, 1 NO, 2 YES
 static int s_quitting = 0;          // EXIT GAME was confirmed
 static int s_wantTitle = 0;         // in game: BACK TO TITLE was confirmed
+static int s_wantQuit = 0;          // in game: EXIT GAME was confirmed
+static int s_confirmKind = 0;       // in game: which prompt s_confirmQuit is for (1 title, 2 desktop)
 
 // Navigation: what was held last frame, and the auto-repeat counter.
 static unsigned int s_navPrev = 0;
@@ -173,6 +179,8 @@ static const unsigned char kBindableKeys[] = {
 #define BINDABLE_KEY_COUNT ((int)sizeof(kBindableKeys))
 
 static int s_inputColumn = 0;         // 0 = keyboard, 1 = gamepad
+static int s_hkRefused = 0;     // the last press was refused: 1 = a game input has it (hotkey capture),
+                                // 2 = a hotkey has it (game-input capture)
 static int s_capture = 0;             // 0 = off, 1 = waiting for release, 2 = waiting for a press
 static int s_captureTimer = 0;
 static int s_swallowInput = 0;        // ignore navigation until everything is released
@@ -370,20 +378,39 @@ static void opt_row_value(OptRow* r, const char* value, int arrows)
     r->arrows = arrows;
 }
 
+static const char* s_hintOverride = NULL;   // a page's own bottom hint, for one frame
+
 static void opt_draw_frame(const char* title)
 {
     opt_text(OPT_TITLE_X, OPT_TITLE_Y, COL_TITLE, "%s", title);
     opt_rect(OPT_TITLE_X - 4, OPT_RULE_Y, 320 - 2 * (OPT_TITLE_X - 4), 1, 0x60, 60);
-    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+    opt_text(OPT_ROW_X, OPT_HINT_Y, COL_DISABLED, "%s",
+             s_hintOverride ? s_hintOverride : "ENTER/ACTION:SELECT   ESC/CANCEL:BACK");
+    s_hintOverride = NULL;
 }
 
 // The generic page: label on the left, value right-aligned to `valueRight`,
 // a bar behind the row the cursor is on.
 static void opt_draw_rows(int cursor, int width)
 {
-    for (int i = 0; i < s_rowCount; i++) {
+    // The window follows the cursor, so wrapping from the last row to the first
+    // (or back) moves it with no extra code in the pages.
+    int top = s_scrollTop[s_page];
+    if (s_rowCount <= OPT_VISIBLE_ROWS) top = 0;
+    if (cursor >= 0 && cursor < top) top = cursor;
+    if (cursor >= top + OPT_VISIBLE_ROWS) top = cursor - OPT_VISIBLE_ROWS + 1;
+    if (top > s_rowCount - OPT_VISIBLE_ROWS) top = s_rowCount - OPT_VISIBLE_ROWS;
+    if (top < 0) top = 0;
+    s_scrollTop[s_page] = top;
+    const int bottom = (top + OPT_VISIBLE_ROWS < s_rowCount) ? top + OPT_VISIBLE_ROWS : s_rowCount;
+
+    // "^" / "v" in the left margin: more rows above / below.
+    if (top > 0) opt_text(2, OPT_ROW_Y, COL_HELP, "^");
+    if (bottom < s_rowCount) opt_text(2, OPT_ROW_Y + (bottom - 1 - top) * OPT_ROW_PITCH, COL_HELP, "v");
+
+    for (int i = top; i < bottom; i++) {
         const OptRow* r = &s_rows[i];
-        const int y = OPT_ROW_Y + i * OPT_ROW_PITCH;
+        const int y = OPT_ROW_Y + (i - top) * OPT_ROW_PITCH;
         unsigned char colour = COL_NORMAL;
         if (!r->enabled) colour = (i == cursor) ? COL_DISABLED_SEL : COL_DISABLED;
         else if (i == cursor) colour = COL_SELECTED;
@@ -433,9 +460,9 @@ static void opt_goto(int page)
 static void page_root(unsigned int nav)
 {
     s_rowCount = 0;
-    opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
-    opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
-    opt_row("GAME",    "GAME MODE, REGION AND RULES");
+    opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC, PS1 LOOK");
+    opt_row("INPUT",   "CONTROLS AND HOTKEYS");
+    opt_row("GAME",    "MODE, REGION, RULES, QUICK SAVE, DOORS");
     opt_row("BONUS",   "OUTFITS AND BONUS WEAPONS");
     opt_row("EXIT GAME", "QUIT TO THE DESKTOP");
     opt_row("BACK",    "RETURN TO THE TITLE SCREEN");
@@ -472,6 +499,8 @@ static void page_root(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
+        // DISPLAY, INPUT, GAME, BONUS, then EXIT GAME and BACK.
+        static const int kPages[4] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME, PAGE_BONUS };
         if (*cursor == 4) {
             s_confirmQuit = 1;          // 1 = NO selected, 2 = YES selected
             opt_sfx(SFX_TITLE_TYPE02);
@@ -479,7 +508,7 @@ static void page_root(unsigned int nav)
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
         } else {
-            opt_goto(PAGE_DISPLAY + *cursor);
+            opt_goto(kPages[*cursor]);
         }
     }
 
@@ -545,14 +574,17 @@ static void ingame_draw_session_info(void)
                    "%s", value);
 }
 
-// ROOT, as the in-game menu shows it: DISPLAY, INPUT and the way back to the
-// title. The cancel key closes the menu and the game goes on. Below the rows,
-// the mode and difficulty being played (information only).
+// ROOT, as the in-game menu shows it: DISPLAY, INPUT and GAME (the settings that
+// take effect at once), EXIT GAME, and the way back to the title.
+// The cancel key closes the menu and the game goes on. Below the rows, the mode
+// and difficulty being played (information only).
 static void page_root_ingame(unsigned int nav)
 {
     s_rowCount = 0;
-    opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC");
-    opt_row("INPUT",   "KEYBOARD AND GAMEPAD CONTROLS");
+    opt_row("DISPLAY", "WINDOW MODE, RESOLUTION, VSYNC, PS1 LOOK");
+    opt_row("INPUT",   "CONTROLS AND HOTKEYS");
+    opt_row("GAME",    "QUICK SAVE, QUICK TURN, DOORS, CREDITS");
+    opt_row("EXIT GAME", "QUIT TO THE DESKTOP. UNSAVED PROGRESS IS LOST");
     opt_row("BACK TO TITLE", "UNSAVED PROGRESS IS LOST");
     opt_row("BACK", "RETURN TO THE GAME");
 
@@ -569,7 +601,7 @@ static void page_root_ingame(unsigned int nav)
             opt_sfx(SFX_TITLE_CANCEL);
         } else if (nav & NAV_CONFIRM) {
             if (s_confirmQuit == 2) {
-                s_wantTitle = 1;
+                if (s_confirmKind == 2) s_wantQuit = 1; else s_wantTitle = 1;
                 s_done = 1;
                 opt_sfx(SFX_TITLE_TYPE02);
             } else {
@@ -581,29 +613,35 @@ static void page_root_ingame(unsigned int nav)
         s_done = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (nav & NAV_CONFIRM) {
-        if (*cursor == 2) {
+        static const int kPages[3] = { PAGE_DISPLAY, PAGE_INPUT, PAGE_GAME };
+        if (*cursor < 3) {
+            opt_goto(kPages[*cursor]);
+        } else if (*cursor == 3 || *cursor == 4) {
+            s_confirmKind = (*cursor == 3) ? 2 : 1;
             s_confirmQuit = 1;
             opt_sfx(SFX_TITLE_TYPE02);
-        } else if (*cursor == 3) {
+        } else {
             s_done = 1;
             opt_sfx(SFX_TITLE_CANCEL);
-        } else {
-            opt_goto(PAGE_DISPLAY + *cursor);       // DISPLAY, INPUT
         }
     }
 
     opt_draw_frame("OPTIONS");
+    if (s_confirmQuit) {
+        // The prompt alone, so nothing underneath competes with it.
+        const int y = 84;
+        opt_rect(OPT_ROW_X - 4, y - 8, 288 + 8, 64, 0x30, 40);
+        opt_text(OPT_ROW_X + 8, y, COL_SELECTED,
+                 s_confirmKind == 2 ? "EXIT TO THE DESKTOP?" : "RETURN TO THE TITLE SCREEN?");
+        opt_text(OPT_ROW_X + 8, y + 14, COL_DISABLED, "UNSAVED PROGRESS IS LOST");
+        opt_text(OPT_ROW_X + 8,   y + 34, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
+                 s_confirmQuit == 1 ? "> NO" : "  NO");
+        opt_text(OPT_ROW_X + 80,  y + 34, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
+                 s_confirmQuit == 2 ? "> YES" : "  YES");
+        return;
+    }
     opt_draw_rows(*cursor, 288);
     ingame_draw_session_info();
-    if (s_confirmQuit) {
-        const int y = OPT_ROW_Y + 4 * OPT_ROW_PITCH + 8;
-        opt_rect(OPT_ROW_X - 4, y - 4, 288 + 8, 40, 0x30, 40);
-        opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "RETURN TO THE TITLE SCREEN?");
-        opt_text(OPT_ROW_X + 8,   y + 16, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 1 ? "> NO" : "  NO");
-        opt_text(OPT_ROW_X + 80,  y + 16, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
-                 s_confirmQuit == 2 ? "> YES" : "  YES");
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -660,28 +698,17 @@ static void display_apply(void)
 // ---------------------------------------------------------------------------
 // Restart bookkeeping shared by DISPLAY (PS1 look) and GAME (mode/region/HD).
 // ---------------------------------------------------------------------------
-static int s_fxInit = 0;
-static int s_fxDown0, s_fxScale0, s_fxCrt0;     // what this run started with
+// The PS1 look needs a restart only when the renderer has not built its post
+// chain (g_bPostChainActive) and the look asked for differs from the one the run
+// started with, or when the internal scale changed on a chain that exists. With
+// the chain built, the downsample and the CRT switch live (RunPost reads them
+// every frame), and so do the CRT strengths.
+static void fx_capture(void) {}
 
-// First visit to a page that edits them: nothing has been changed yet.
-static void fx_capture(void)
-{
-    if (s_fxInit) return;
-    s_fxInit = 1;
-    s_fxDown0 = g_iPostDownsample;
-    s_fxScale0 = g_iPostScale;
-    s_fxCrt0 = g_iPostCrt;
-}
-
-// The renderer builds its targets at start-up, so these three take a restart;
-// the CRT strengths are read every frame.
 static int fx_restart_needed(void)
 {
-    if (!s_fxInit) return 0;
-    if (g_iPostDownsample != s_fxDown0) return 1;
-    if (g_iPostCrt != s_fxCrt0) return 1;
-    if (g_iPostScale != s_fxScale0 && (g_iPostDownsample != 0 || g_iPostCrt != 0)) return 1;
-    return 0;
+    if (g_bPostChainActive) return g_iPostScale != g_iPostScaleBuilt;
+    return g_iPostDownsample != g_iPostDownStart || g_iPostCrt != g_iPostCrtStart;
 }
 
 static int options_restart_pending(void)
@@ -702,12 +729,14 @@ static void options_restart_now(void)
     plat_request_restart();
 }
 
-// A 0..100 strength, stepped in tens, wrapping.
+// A 0..100 strength, stepped by 1 (5 after the key has been held a while, 10
+// after longer), wrapping on a single step and stopping at the ends when held.
 static int fx_step_strength(int v, int d)
 {
-    v += d * 10;
-    if (v > 100) v = 0;
-    if (v < 0) v = 100;
+    const int amount = (s_navRepeat >= 90) ? 10 : (s_navRepeat >= 45) ? 5 : 1;
+    v += d * amount;
+    if (v > 100) v = (amount == 1) ? 0 : 100;
+    if (v < 0)   v = (amount == 1) ? 100 : 0;
     return v;
 }
 
@@ -719,10 +748,21 @@ static void page_display(unsigned int nav)
     fx_capture();
     s_rowCount = 0;
 
-    // The PS1 look (docs/POST_FX.md) is edited from the title screen only: its
-    // settings are written when that menu is left, and a restart from in the
-    // middle of a game would lose it.
-    const int fx = s_inGameMenu ? 0 : 6;
+    // The PS1 look (docs/POST_FX.md). Row ids: 0 downsample, 1 internal scale,
+    // 2 CRT, 3 scanlines, 4 shadow mask, 5 curvature. In game the scale is left
+    // out - changing it needs a restart, and a restart from the middle of a
+    // game would lose it. Whether a change is live depends on the renderer
+    // having built its post chain (g_bPostChainActive, [Video] LivePostFx).
+    const int live = g_bPostChainActive ? 1 : 0;
+    int fxIds[7];
+    int fx = 0;
+    fxIds[fx++] = 0;
+    if (!s_inGameMenu) fxIds[fx++] = 1;
+    fxIds[fx++] = 2;
+    fxIds[fx++] = 3;
+    fxIds[fx++] = 4;
+    fxIds[fx++] = 5;
+    fxIds[fx++] = 6;                    // SHOW FPS: not a PS1-look row, but it belongs to what is drawn
     const int restart = options_restart_pending();
 
     OptRow* r = opt_row("WINDOW MODE", "BORDERLESS FULLSCREEN, 4:3 PICTURE");
@@ -736,32 +776,52 @@ static void page_display(unsigned int nav)
     r = opt_row("VSYNC", "WAIT FOR THE DISPLAY ON EVERY FRAME");
     opt_row_value(r, s_dispVsync ? "ON" : "OFF", 1);
 
-    if (fx) {
-        r = opt_row("PS1 DOWNSCALE", "BOX-FILTER THE FRAME TO 320X240. RESTART");
-        opt_row_value(r, g_iPostDownsample ? "ON" : "OFF", 1);
-        snprintf(zbuf, sizeof(zbuf), "%dX", g_iPostScale);
-        r = opt_row("INTERNAL SCALE", "RENDER SIZE BEFORE THE DOWNSCALE. RESTART");
-        opt_row_value(r, zbuf, 1);
-        r = opt_row("CRT FILTER", "SCANLINES, MASK, CURVATURE. NEEDS RESTART");
-        opt_row_value(r, g_iPostCrt ? "ON" : "OFF", 1);
-        snprintf(sbuf, sizeof(sbuf), "%d%%", g_iCrtScanlines);
-        r = opt_row("SCANLINES", "CRT SCANLINE STRENGTH");
-        opt_row_value(r, sbuf, 1);
-        snprintf(mbuf, sizeof(mbuf), "%d%%", g_iCrtMask);
-        r = opt_row("SHADOW MASK", "CRT RGB MASK STRENGTH");
-        opt_row_value(r, mbuf, 1);
-        snprintf(cbuf, sizeof(cbuf), "%d%%", g_iCrtCurvature);
-        r = opt_row("CURVATURE", "CRT SCREEN CURVE");
-        opt_row_value(r, cbuf, 1);
+    for (int k = 0; k < fx; k++) {
+        switch (fxIds[k]) {
+        case 0:
+            r = opt_row("PS1 DOWNSCALE", live ? "BOX-FILTER THE FRAME TO 320X240"
+                                              : "BOX-FILTER TO 320X240. NEEDS A RESTART");
+            opt_row_value(r, g_iPostDownsample ? "ON" : "OFF", 1);
+            break;
+        case 1:
+            snprintf(zbuf, sizeof(zbuf), "%dX", g_iPostScale);
+            r = opt_row("INTERNAL SCALE", "RENDER SIZE BEFORE THE DOWNSCALE. RESTART");
+            opt_row_value(r, zbuf, 1);
+            break;
+        case 2:
+            r = opt_row("CRT FILTER", live ? "SCANLINES, MASK, CURVATURE"
+                                           : "SCANLINES, MASK, CURVATURE. NEEDS RESTART");
+            opt_row_value(r, g_iPostCrt ? "ON" : "OFF", 1);
+            break;
+        case 3:
+            snprintf(sbuf, sizeof(sbuf), "%d%%", g_iCrtScanlines);
+            r = opt_row("SCANLINES", "CRT SCANLINE STRENGTH. HOLD TO SPEED UP");
+            opt_row_value(r, sbuf, 1);
+            break;
+        case 4:
+            snprintf(mbuf, sizeof(mbuf), "%d%%", g_iCrtMask);
+            r = opt_row("SHADOW MASK", "CRT RGB MASK STRENGTH. HOLD TO SPEED UP");
+            opt_row_value(r, mbuf, 1);
+            break;
+        case 5:
+            snprintf(cbuf, sizeof(cbuf), "%d%%", g_iCrtCurvature);
+            r = opt_row("CURVATURE", "CRT SCREEN CURVE. HOLD TO SPEED UP");
+            opt_row_value(r, cbuf, 1);
+            break;
+        default:
+            r = opt_row("SHOW FPS", "FRAME RATE COUNTER, TOP RIGHT");
+            opt_row_value(r, g_bQolShowFps ? "ON" : "OFF", 1);
+            break;
+        }
     }
 
     const int applyRow = 3 + fx;
-    const int restartRow = fx ? applyRow + 1 : -1;
-    const int backRow = (fx ? restartRow : applyRow) + 1;
+    const int restartRow = s_inGameMenu ? -1 : applyRow + 1;
+    const int backRow = (restartRow >= 0 ? restartRow : applyRow) + 1;
 
     r = opt_row("APPLY", display_is_dirty() ? "APPLY THE CHANGES NOW" : "NOTHING TO APPLY");
     r->enabled = display_is_dirty();
-    if (fx) {
+    if (restartRow >= 0) {
         r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
                                                  : "NOTHING NEEDS A RESTART");
         r->enabled = restart;
@@ -784,9 +844,9 @@ static void page_display(unsigned int nav)
         }
     } else if (cur == 2) {
         if (toggle) { s_dispVsync = !s_dispVsync; opt_sfx(SFX_TITLE_TYPE01); }
-    } else if (fx && cur >= 3 && cur < 3 + fx) {
+    } else if (cur >= 3 && cur < 3 + fx) {
         if (toggle) {
-            switch (cur - 3) {
+            switch (fxIds[cur - 3]) {
             case 0: g_iPostDownsample = g_iPostDownsample ? 0 : 1; break;
             case 1:
                 g_iPostScale += d;
@@ -797,8 +857,13 @@ static void page_display(unsigned int nav)
             case 3: g_iCrtScanlines = fx_step_strength(g_iCrtScanlines, d); break;
             case 4: g_iCrtMask      = fx_step_strength(g_iCrtMask, d);      break;
             case 5: g_iCrtCurvature = fx_step_strength(g_iCrtCurvature, d); break;
+            case 6:
+                g_bQolShowFps = !g_bQolShowFps;
+                if (s_inGameMenu) ConfigFile_SaveQol();     // in the game it is kept at once
+                break;
             }
-            opt_sfx(SFX_TITLE_TYPE01);
+            // The strengths repeat on a held key; the sound only on a fresh press.
+            if (s_navRepeat == 0 || fxIds[cur - 3] < 3) opt_sfx(SFX_TITLE_TYPE01);
         }
     } else if (cur == applyRow) {
         if ((nav & NAV_CONFIRM) && display_is_dirty()) {
@@ -849,7 +914,9 @@ static const char* key_name(unsigned char vk, char* buf, size_t size)
     case 0xDE: return "'";
     default: break;
     }
-    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
+    if (vk >= 0x70 && vk <= 0x7B) {
+        snprintf(buf, size, "F%d", vk - 0x70 + 1);
+    } else if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
         snprintf(buf, size, "%c", vk);
     } else if (vk >= 0x60 && vk <= 0x69) {
         snprintf(buf, size, "NUM%d", vk - 0x60);
@@ -867,6 +934,9 @@ static const char* pad_name(int bit, char* buf, size_t size)
         "LS-U", "LS-D", "LS-L", "LS-R", "DP-U", "DP-D", "DP-L", "DP-R",
     };
     if (bit >= 0 && bit < 8) return kDirs[bit];
+    if (bit == QolPadL2Bit()) { snprintf(buf, size, "L2"); return buf; }
+    if (bit == QolPadL3Bit()) { snprintf(buf, size, "L3"); return buf; }
+    if (bit == QolPadR3Bit()) { snprintf(buf, size, "R3"); return buf; }
     snprintf(buf, size, "B%d", bit - 7);
     return buf;
 }
@@ -964,50 +1034,216 @@ static int input_capture(int function)
         finished = 1;
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (s_inputColumn == 0 && key != 0) {
-        bind_key(function, (unsigned char)key);
-        finished = 1;
-        opt_sfx(SFX_TITLE_TYPE02);
+        // A key a hotkey has would fire both: refuse it, as hotkey_capture does
+        // for a key a game input has. (Clear the hotkey with DEL to free it.)
+        int used = 0;
+        for (int o = 0; o < HK_COUNT; o++) if (g_QolHotkeys[o] == key) used = 1;
+        if (used) {
+            s_hkRefused = 2;
+        } else {
+            bind_key(function, (unsigned char)key);
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
+        }
     } else if (s_inputColumn == 1 && pad != 0) {
         int bit = 0;
         while (bit < 32 && (pad & (1u << bit)) == 0) bit++;
-        bind_pad(function, bit);
-        finished = 1;
-        opt_sfx(SFX_TITLE_TYPE02);
+        int used = 0;
+        for (int o = 0; o < HK_COUNT; o++) if (QolPadHotkeyBit(o) == bit) used = 1;
+        if (used) {
+            s_hkRefused = 2;
+        } else {
+            bind_pad(function, bit);
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
+        }
     }
     if (finished) {
         s_capture = 0;
         s_swallowInput = 1;     // the captured key must not also move the cursor
+        s_hkRefused = 0;
     }
     return 1;
 }
 
+// --- Hotkeys (keyboard only; rebound here, stored in [Hotkeys]) ----------------
+static const unsigned char kDefaultHotkeys[HK_COUNT] = { 0x71, 0x72, 0x74, 0x78, 0x75, 0x76, 0x77, 0 };
+static const char* const kHotkeyLabels[HK_COUNT] = {
+    "CRT ON/OFF", "SHOW FPS", "QUICK SAVE", "QUICK LOAD", "QUICK SLOT -", "QUICK SLOT +",
+    "RESET / EXIT", "QUICK KNIFE",
+};
+static const char* const kHotkeyHelp[HK_COUNT] = {
+    "TURNS THE CRT FILTER ON OR OFF",
+    "SHOWS OR HIDES THE FRAME RATE",
+    "QUICK SAVE. NEEDS QUICK SAVE ON (GAME)",
+    "QUICK LOAD THE SELECTED QUICK SLOT",
+    "PREVIOUS QUICK SAVE SLOT (OF 10)",
+    "NEXT QUICK SAVE SLOT (OF 10)",
+    "TITLE / EXIT PROMPT. PRESS IT TWICE",
+    "KNIFE SLASH, THEN YOUR WEAPON BACK",
+};
+
+static int s_inputScroll = 0;
+
+// F2-F12 (not F1, the debug menu; not F10, which Windows takes for its window
+// menu) and then the keys a game input can have.
+static int hotkey_capture_key(void)
+{
+    for (int vk = 0x71; vk <= 0x7B; vk++) {
+        if (vk == 0x79) continue;
+        if (plat_key_state(vk) & 0x8000) return vk;
+    }
+    return capture_any_key_down();
+}
+
+static int key_used_by_game_input(int vk)
+{
+    for (int i = 0; i < 32; i++) {
+        if (g_keyBindingData[i] == vk && g_JoyRemapTbl[0][i] != 0) return 1;
+    }
+    return 0;
+}
+
+
+// 1 while OPTIONS > INPUT waits for a key or button. The reset key, the CRT and
+// FPS hotkeys must not act on the very key the player is about to bind to
+// something (window_proc.cpp, DebugSaveLoad.cpp).
+int Options_IsCapturing(void)
+{
+    return s_capture != 0;
+}
+
+// Runs while a hotkey is being captured, in the column the cursor is in
+// (keyboard or gamepad). DEL / BACKSPACE clears it; ESC cancels. A key or button
+// that a game input already has is ignored (the capture goes on) and says so.
+static int hotkey_capture(int h)
+{
+    if (s_capture == 0) return 0;
+
+    const int escape = (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
+    const int clear = ((plat_key_state(0x2E) | plat_key_state(0x08)) & 0x8000) != 0;  // DEL, BACKSPACE
+    const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    const int key = (s_inputColumn == 0) ? hotkey_capture_key() : 0;
+
+    if (s_capture == 1) {
+        const int busy = (s_inputColumn == 0) ? (key != 0 || clear) : (pad != 0 || clear);
+        if (!busy && !escape) {         // the confirm press that started it is up
+            s_capture = 2;
+            s_captureTimer = CAPTURE_TIMEOUT_FRAMES;
+            s_hkRefused = 0;
+        }
+        return 1;
+    }
+
+    int finished = 0;
+    if (escape || --s_captureTimer <= 0) {
+        finished = 1;
+        opt_sfx(SFX_TITLE_CANCEL);
+    } else if (clear) {
+        if (s_inputColumn == 0) g_QolHotkeys[h] = 0;
+        else                    g_QolPadHotkeys[h] = QOL_PADHK_NONE;
+        finished = 1;
+        opt_sfx(SFX_TITLE_TYPE02);
+    } else if (s_inputColumn == 0 && key != 0) {
+        if (key_used_by_game_input(key)) {
+            s_hkRefused = 1;            // a game input already has that key
+        } else {
+            for (int o = 0; o < HK_COUNT; o++) {
+                if (o != h && g_QolHotkeys[o] == key) g_QolHotkeys[o] = g_QolHotkeys[h];  // swap
+            }
+            g_QolHotkeys[h] = (unsigned char)key;
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
+        }
+    } else if (s_inputColumn == 1 && pad != 0) {
+        // Buttons only (bits 8 and up): the stick and the D-pad are the game's.
+        int bit = -1;
+        for (int b = 8; b < 32; b++) {
+            if ((pad & (1u << b)) != 0 && g_JoyRemapTbl[1][b] == 0) { bit = b; break; }
+        }
+        if (bit >= 0) {
+            for (int o = 0; o < HK_COUNT; o++) {
+                if (o != h && QolPadHotkeyBit(o) == bit) g_QolPadHotkeys[o] = QOL_PADHK_NONE;
+            }
+            g_QolPadHotkeys[h] = (short)bit;
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
+        } else if ((pad & 0xFFFFFF00u) != 0) {
+            s_hkRefused = 1;            // a button a game input already has
+        }
+    }
+    if (finished) {
+        s_capture = 0;
+        s_swallowInput = 1;
+        s_hkRefused = 0;
+    }
+    return 1;
+}
+
+// One line of the page. The page is a scrolling list: GAME: and its inputs,
+// a gap, OPTIONS: and the hotkeys, a gap, then the reset rows and BACK.
+enum { IL_HEADER, IL_FUNC, IL_HOTKEY, IL_TAIL, IL_GAP };
+struct InLine { int type; int id; const char* text; };
+
+#define INPUT_VISIBLE_LINES 13
+
 static void page_input(unsigned int nav)
 {
     int* cursor = &s_cursor[PAGE_INPUT];
-    const int capturing = (*cursor < FUNCTION_COUNT) ? input_capture(*cursor) : 0;
+
+    InLine lines[40];
+    int selLine[40];
+    int n = 0, sel = 0;
+    lines[n++] = { IL_HEADER, 0, "GAME:" };
+    for (int i = 0; i < FUNCTION_COUNT; i++) { selLine[sel++] = n; lines[n++] = { IL_FUNC, i, NULL }; }
+    lines[n++] = { IL_GAP, 0, NULL };
+    lines[n++] = { IL_HEADER, 0, "OPTIONS:" };
+    for (int h = 0; h < HK_COUNT; h++) { selLine[sel++] = n; lines[n++] = { IL_HOTKEY, h, NULL }; }
+    lines[n++] = { IL_GAP, 0, NULL };
+    static const char* const kTail[3] = { "RESET KEYBOARD", "RESET GAMEPAD", "BACK" };
+    for (int t = 0; t < 3; t++) { selLine[sel++] = n; lines[n++] = { IL_TAIL, t, kTail[t] }; }
+    const int selCount = sel;
+
+    const int onFunc = (*cursor < FUNCTION_COUNT);
+    const int onHotkey = (*cursor >= FUNCTION_COUNT && *cursor < FUNCTION_COUNT + HK_COUNT);
+    const int hotkey = *cursor - FUNCTION_COUNT;
+    const int tail = *cursor - FUNCTION_COUNT - HK_COUNT;
+
+    int capturing = 0;
+    if (onFunc) capturing = input_capture(*cursor);
+    else if (onHotkey) capturing = hotkey_capture(hotkey);
     if (capturing) nav = 0;
 
-    s_rowCount = FUNCTION_COUNT + 3;
+    s_rowCount = selCount;
     if (!capturing) {
         opt_move_cursor(cursor, nav);
-        if (*cursor < FUNCTION_COUNT && (nav & (NAV_LEFT | NAV_RIGHT))) {
+        if ((onFunc || onHotkey) && (nav & (NAV_LEFT | NAV_RIGHT))) {
             s_inputColumn = !s_inputColumn;
             opt_sfx(SFX_TITLE_TYPE01);
         }
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
-            if (*cursor < FUNCTION_COUNT) {
+            if (onFunc) {
                 if (s_inputColumn == 0 || g_bPadConnected) {
                     s_capture = 1;
                     opt_sfx(SFX_TITLE_TYPE02);
                 } else {
                     opt_sfx(SFX_TITLE_CANCEL);
                 }
-            } else if (*cursor == INPUT_ROW_RESET_KEYS) {
+            } else if (onHotkey) {
+                if (s_inputColumn == 0 || g_bPadConnected) {
+                    s_capture = 1;
+                    opt_sfx(SFX_TITLE_TYPE02);
+                } else {
+                    opt_sfx(SFX_TITLE_CANCEL);
+                }
+            } else if (tail == 0) {
+                // The keyboard's defaults: the game inputs and the hotkeys.
                 memcpy(g_keyBindingData, kDefaultKeys, sizeof(kDefaultKeys));
+                memcpy(g_QolHotkeys, kDefaultHotkeys, sizeof(kDefaultHotkeys));
                 InitInputKeyBindings();
                 opt_sfx(SFX_TITLE_TYPE02);
-            } else if (*cursor == INPUT_ROW_RESET_PAD) {
+            } else if (tail == 1) {
                 // An empty table is what InstallPadDefaultBindings fills in,
                 // with the layout that matches the connected pad's backend.
                 memset(g_JoyRemapTbl[1], 0, sizeof(g_JoyRemapTbl[1]));
@@ -1017,6 +1253,8 @@ static void page_input(unsigned int nav)
                            sizeof(g_JoyRemapTbl[1]));
                     InstallPadDefaultBindings();
                 }
+                // ... and the pad hotkeys: L3 quick save, R3 quick load, nothing else.
+                for (int h = 0; h < HK_COUNT; h++) g_QolPadHotkeys[h] = QOL_PADHK_DEFAULT;
                 opt_sfx(SFX_TITLE_TYPE02);
             } else {
                 opt_goto(PAGE_ROOT);
@@ -1024,52 +1262,109 @@ static void page_input(unsigned int nav)
             }
         }
     }
+    if (*cursor >= selCount) *cursor = selCount - 1;
+    if (*cursor >= FUNCTION_COUNT + HK_COUNT) s_inputColumn = 0;     // the reset rows have no gamepad column
 
+    // Keep the cursor's line on screen, with a line of margin so the header
+    // above the first entry of a section shows when it is reached.
+    const int curLine = selLine[*cursor];
+    if (curLine < s_inputScroll + 1) s_inputScroll = curLine - 1;
+    if (curLine > s_inputScroll + INPUT_VISIBLE_LINES - 2) s_inputScroll = curLine - (INPUT_VISIBLE_LINES - 2);
+    if (s_inputScroll > n - INPUT_VISIBLE_LINES) s_inputScroll = n - INPUT_VISIBLE_LINES;
+    if (s_inputScroll < 0) s_inputScroll = 0;
+
+    if (s_capture == 0 && *cursor >= FUNCTION_COUNT && *cursor < FUNCTION_COUNT + HK_COUNT) {
+        s_hintOverride = "ENTER:REBIND DEL:CLEAR </>:COLUMN";
+    }
     opt_draw_frame("OPTIONS - INPUT");
 
     const int keyX = 112;
     const int padX = 216;
     const int pitch = 12;
     const int top = 44;
-    opt_text(keyX, 30, s_inputColumn == 0 ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
-    opt_text(padX, 30, s_inputColumn == 1 ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
+    const int twoColumns = (*cursor < FUNCTION_COUNT + HK_COUNT);
+    opt_text(keyX, 30, (!twoColumns || s_inputColumn == 0) ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
+    opt_text(padX, 30, (twoColumns && s_inputColumn == 1) ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
 
     char list[14];
-    for (int i = 0; i < FUNCTION_COUNT; i++) {
-        const int y = top + i * pitch;
-        const int here = (i == *cursor);
-        opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kFunctions[i].label);
-        for (int col = 0; col < 2; col++) {
-            const int x = col == 0 ? keyX : padX;
-            const int active = here && col == s_inputColumn;
-            if (active) opt_rect(x - 4, y - 2, 13 * 8, 12, 0x30, 50);
-            if (active && s_capture != 0) {
-                opt_text(x, y, COL_GOOD, col == 0 ? "PRESS A KEY" : "PRESS BUTTON");
-            } else if (col == 1 && !g_bPadConnected) {
-                opt_text(x, y, COL_DISABLED, "NO GAMEPAD");
-            } else {
-                binding_list(i, col, list, sizeof(list));
-                opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s", list);
+    char keyName[12];
+    int selIndex = 0;
+    for (int k = 0; k < n; k++) {
+        const InLine& L = lines[k];
+        const int isSel = (L.type == IL_FUNC || L.type == IL_HOTKEY || L.type == IL_TAIL);
+        const int mySel = isSel ? selIndex++ : -1;
+        const int row = k - s_inputScroll;
+        if (row < 0 || row >= INPUT_VISIBLE_LINES) continue;
+        const int y = top + row * pitch;
+        const int here = (mySel == *cursor);
+
+        if (L.type == IL_HEADER) {
+            opt_text(OPT_ROW_X, y, COL_TITLE, "%s", L.text);
+            opt_rect(OPT_ROW_X - 4, y + 9, 320 - 2 * (OPT_ROW_X - 4), 1, 0x40, 60);
+        } else if (L.type == IL_FUNC) {
+            const int i = L.id;
+            opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kFunctions[i].label);
+            for (int col = 0; col < 2; col++) {
+                const int x = col == 0 ? keyX : padX;
+                const int active = here && col == s_inputColumn;
+                if (active) opt_rect(x - 4, y - 2, 13 * 8, 12, 0x30, 50);
+                if (active && s_capture != 0) {
+                    opt_text(x, y, s_hkRefused ? COL_DISABLED_SEL : COL_GOOD,
+                             s_hkRefused ? "IN USE" : (col == 0 ? "PRESS A KEY" : "PRESS BUTTON"));
+                } else if (col == 1 && !g_bPadConnected) {
+                    opt_text(x, y, COL_DISABLED, "NO GAMEPAD");
+                } else {
+                    binding_list(i, col, list, sizeof(list));
+                    opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s", list);
+                }
             }
+        } else if (L.type == IL_HOTKEY) {
+            const int h = L.id;
+            opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", kHotkeyLabels[h]);
+            for (int col = 0; col < 2; col++) {
+                const int x = col == 0 ? keyX : padX;
+                const int active = here && col == s_inputColumn;
+                if (active) opt_rect(x - 4, y - 2, 13 * 8, 12, 0x30, 50);
+                if (active && s_capture != 0) {
+                    opt_text(x, y, s_hkRefused ? COL_DISABLED_SEL : COL_GOOD,
+                             s_hkRefused ? "IN USE" : (col == 0 ? "PRESS A KEY" : "PRESS BUTTON"));
+                } else if (col == 0) {
+                    opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s",
+                             g_QolHotkeys[h] ? key_name(g_QolHotkeys[h], keyName, sizeof(keyName)) : "-");
+                } else if (!g_bPadConnected) {
+                    opt_text(x, y, COL_DISABLED, "NO GAMEPAD");
+                } else {
+                    const int bit = QolPadHotkeyBit(h);
+                    opt_text(x, y, active ? COL_SELECTED : COL_NORMAL, "%s",
+                             bit >= 0 ? pad_name(bit, keyName, sizeof(keyName)) : "-");
+                }
+            }
+        } else if (L.type == IL_TAIL) {
+            if (here) opt_rect(OPT_ROW_X - 4, y - 2, 15 * 8 + 8, 12, 0x30, 50);
+            opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "%s", L.text);
         }
     }
+    // There is more above / below.
+    if (s_inputScroll > 0)                      opt_text(304, 30, COL_DISABLED, "^");
+    if (s_inputScroll < n - INPUT_VISIBLE_LINES) opt_text(304, top + INPUT_VISIBLE_LINES * pitch - 2, COL_DISABLED, "v");
 
-    static const char* const kTail[3] = { "RESET KEYBOARD", "RESET GAMEPAD", "BACK" };
-    for (int i = 0; i < 3; i++) {
-        const int row = FUNCTION_COUNT + i;
-        const int y = top + row * pitch + 6;
-        if (row == *cursor) opt_rect(OPT_ROW_X - 4, y - 2, 15 * 8 + 8, 12, 0x30, 50);
-        opt_text(OPT_ROW_X, y, row == *cursor ? COL_SELECTED : COL_NORMAL, "%s", kTail[i]);
-    }
-
-    if (s_capture != 0) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "ESC CANCELS");
+    // Help for the row the cursor is on NOW (the locals above are from before it moved).
+    const int hkNow = *cursor - FUNCTION_COUNT;
+    const int tailNow = *cursor - FUNCTION_COUNT - HK_COUNT;
+    if (s_capture != 0 && s_hkRefused != 0) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, s_hkRefused == 2 ? "THAT IS A HOTKEY. TRY ANOTHER, OR ESC"
+                                                                    : "THAT IS A GAME INPUT. TRY ANOTHER, OR ESC");
+    } else if (s_capture != 0) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, s_inputColumn == 0 ? "PRESS A KEY. ESC CANCELS, DEL CLEARS"
+                                                                      : "PRESS A BUTTON. ESC CANCELS");
     } else if (*cursor < FUNCTION_COUNT) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "LEFT/RIGHT: COLUMN   SELECT: REBIND");
-    } else if (*cursor == INPUT_ROW_RESET_KEYS) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS");
-    } else if (*cursor == INPUT_ROW_RESET_PAD) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT GAMEPAD LAYOUT");
+    } else if (hkNow >= 0 && hkNow < HK_COUNT) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "%s", kHotkeyHelp[hkNow]);
+    } else if (tailNow == 0) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS AND HOTKEYS");
+    } else if (tailNow == 1) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT PAD AND PAD HOTKEYS");
     }
 }
 
@@ -1126,6 +1421,38 @@ static int ps1_subtitles_available(void)
     return AssetBaseHasFile(1, "Data/jimaku00.png");
 }
 
+// QUICK SAVE's help line: the keys it is bound to, as much as fits. The help
+// line is 38 characters wide at x=16, and a rebound key can have a long name, so
+// the line is built piece by piece - SAVE and LOAD first, then the slot keys,
+// then "10 SLOTS" - and a piece that would not fit is left out.
+static void quick_save_help(char* buf, size_t size)
+{
+    const size_t kWidth = 38;
+    char k[4][12];
+    ConfigFile_KeyName(g_QolHotkeys[HK_QSAVE],      k[0], sizeof(k[0]));
+    ConfigFile_KeyName(g_QolHotkeys[HK_QLOAD],      k[1], sizeof(k[1]));
+    ConfigFile_KeyName(g_QolHotkeys[HK_QSLOT_PREV], k[2], sizeof(k[2]));
+    ConfigFile_KeyName(g_QolHotkeys[HK_QSLOT_NEXT], k[3], sizeof(k[3]));
+
+    char piece[40];
+    snprintf(buf, size, "SAVE %s LOAD %s", k[0], k[1]);
+    snprintf(piece, sizeof(piece), " SLOT %s/%s", k[2], k[3]);
+    if (strlen(buf) + strlen(piece) <= kWidth) strncat(buf, piece, size - strlen(buf) - 1);
+    snprintf(piece, sizeof(piece), " (10 SLOTS)");
+    if (strlen(buf) + strlen(piece) <= kWidth) strncat(buf, piece, size - strlen(buf) - 1);
+    if (strlen(buf) > kWidth) buf[kWidth] = '\0';      // SAVE + LOAD alone too long: cut
+}
+
+// Row ids of the GAME page. The title menu shows all of them (14 rows: the page
+// scrolls); the in-game menu only the ones that are safe to change in the middle
+// of a game - credits, subtitles, skip-any-FMV and the quality-of-life switches.
+// Mode, region, HD, the Battle Game, the difficulty rule and SKIP INTROS are all
+// fixed when the game starts (or only mean something on the way in).
+enum {
+    GR_MODE, GR_REGION, GR_CREDITS, GR_SUBS, GR_SKIPFMV, GR_BATTLE, GR_WESTERN,
+    GR_HD, GR_INTROS, GR_DOORS, GR_QSAVE, GR_QTURN, GR_QKNIFE, GR_TEXT, GR_BG, GR_RESTART, GR_BACK
+};
+
 static void page_game(unsigned int nav)
 {
     // The settings are on disk and the window is closing: nothing may change now.
@@ -1135,52 +1462,117 @@ static void page_game(unsigned int nav)
     fx_capture();
     const int restart = options_restart_pending();
 
-    OptRow* r = opt_row("GAME MODE", "WHICH RELEASE TO PLAY. NEEDS RESTART");
-    opt_row_value(r, mode_label(s_cfgMode), 1);
+    int ids[24];
+    int n = 0;
+    if (s_inGameMenu) {
+        ids[n++] = GR_CREDITS; ids[n++] = GR_SUBS;  ids[n++] = GR_SKIPFMV;
+        ids[n++] = GR_DOORS;   ids[n++] = GR_QSAVE; ids[n++] = GR_QTURN;
+        ids[n++] = GR_QKNIFE;  ids[n++] = GR_TEXT;  ids[n++] = GR_BG;
+        ids[n++] = GR_BACK;
+    } else {
+        ids[n++] = GR_MODE;    ids[n++] = GR_REGION;  ids[n++] = GR_CREDITS;
+        ids[n++] = GR_SUBS;    ids[n++] = GR_SKIPFMV; ids[n++] = GR_BATTLE;
+        ids[n++] = GR_WESTERN; ids[n++] = GR_HD;      ids[n++] = GR_INTROS;
+        ids[n++] = GR_DOORS;   ids[n++] = GR_QSAVE;   ids[n++] = GR_QTURN;
+        ids[n++] = GR_QKNIFE;  ids[n++] = GR_TEXT;    ids[n++] = GR_BG;
+        ids[n++] = GR_RESTART; ids[n++] = GR_BACK;
+    }
 
-    r = opt_row("REGION", "USA OR JAPAN ASSETS. NEEDS A RESTART");
-    opt_row_value(r, s_cfgRegion ? "JAPAN" : "USA", 1);
+    // Quick save's help line names the keys it is bound to.
+    char qhelp[48];
+    quick_save_help(qhelp, sizeof(qhelp));
+    char qkhelp[48];
 
     const int creditsOk = ps1_credits_available();
-    r = opt_row("PS1 ENDING CREDITS", g_bDcMode ? "ALWAYS ON IN THE DIRECTOR'S CUT"
-                                      : creditsOk ? "PS1 STAFF CREDITS OVER THE ENDING"
-                                                  : "PS1 CREDIT ASSETS ARE NOT INSTALLED");
-    opt_row_value(r, (g_bDcMode || g_bPs1EndingCredits) ? "ON" : "OFF", 1);
-    r->enabled = !g_bDcMode && creditsOk;
-
     const int subsOk = ps1_subtitles_available();
-    r = opt_row("PS1 FMV SUBTITLES", subsOk ? "JAPANESE SUBTITLES OVER THE PROLOGUE"
-                                            : "SUBTITLE ASSETS ARE NOT INSTALLED");
-    opt_row_value(r, g_bPs1FmvSubtitles ? "ON" : "OFF", 1);
-    r->enabled = subsOk;
-
-    r = opt_row("SKIP ANY FMV", "LET EVERY MOVIE BE SKIPPED");
-    opt_row_value(r, g_bSkipUnskippableFmv ? "ON" : "OFF", 1);
-
     const int battleOk = saturn_battle_assets_present();
-    r = opt_row("BATTLE GAME", battleOk ? "OFFER THE SATURN BATTLE GAME (EXTRA)"
-                                        : "SATURN ASSETS ARE NOT INSTALLED");
-    opt_row_value(r, g_bSaturnBattleGame ? "ON" : "OFF", 1);
-    r->enabled = battleOk;
-
-    r = opt_row("WESTERN DIFFICULTY", "PS1 USA RULES IN OG AND DC (NOT TRAINING)");
-    opt_row_value(r, g_bWesternDifficultyOption ? "ON" : "OFF", 1);
-
-    r = opt_row("HD MODE", "HD BACKGROUNDS, TEXTURES AND FONTS. NEEDS RESTART");
-    opt_row_value(r, s_cfgHd ? "ON" : "OFF", 1);
-
-    r = opt_row("SKIP INTROS", "LOGO, OPENING MOVIE, PRESS ANY BUTTON");
-    opt_row_value(r, g_bQolSkipIntros ? "ON" : "OFF", 1);
-    r = opt_row("SKIP DOORS (AUTO)", "DOOR ANIMATIONS SKIP THEMSELVES");
-    opt_row_value(r, g_bQolAutoSkipDoors ? "ON" : "OFF", 1);
-    r = opt_row("QUICK SAVE", "F5 SAVES, F7 LOADS. KEYBOARD ONLY");
-    opt_row_value(r, g_bQolQuickSave ? "ON" : "OFF", 1);
-
-    r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
-                                             : "MODE, REGION, HD MODE AND LOOK UNCHANGED");
-    if (restart) opt_row_value(r, "NEEDED", 0);
-    r->enabled = restart;
-    opt_row("BACK", NULL);
+    for (int k = 0; k < n; k++) {
+        OptRow* r = NULL;
+        switch (ids[k]) {
+        case GR_MODE:
+            r = opt_row("GAME MODE", "WHICH RELEASE TO PLAY. NEEDS RESTART");
+            opt_row_value(r, mode_label(s_cfgMode), 1);
+            break;
+        case GR_REGION:
+            r = opt_row("REGION", "USA OR JAPAN ASSETS. NEEDS A RESTART");
+            opt_row_value(r, s_cfgRegion ? "JAPAN" : "USA", 1);
+            break;
+        case GR_CREDITS:
+            r = opt_row("PS1 ENDING CREDITS", g_bDcMode ? "ALWAYS ON IN THE DIRECTOR'S CUT"
+                                              : creditsOk ? "PS1 STAFF CREDITS OVER THE ENDING"
+                                                          : "PS1 CREDIT ASSETS ARE NOT INSTALLED");
+            opt_row_value(r, (g_bDcMode || g_bPs1EndingCredits) ? "ON" : "OFF", 1);
+            r->enabled = !g_bDcMode && creditsOk;
+            break;
+        case GR_SUBS:
+            r = opt_row("PS1 FMV SUBTITLES", subsOk ? "JAPANESE SUBTITLES OVER THE PROLOGUE"
+                                                    : "SUBTITLE ASSETS ARE NOT INSTALLED");
+            opt_row_value(r, g_bPs1FmvSubtitles ? "ON" : "OFF", 1);
+            r->enabled = subsOk;
+            break;
+        case GR_SKIPFMV:
+            r = opt_row("SKIP ANY FMV", "LET EVERY MOVIE BE SKIPPED");
+            opt_row_value(r, g_bSkipUnskippableFmv ? "ON" : "OFF", 1);
+            break;
+        case GR_BATTLE:
+            r = opt_row("BATTLE GAME", battleOk ? "OFFER THE SATURN BATTLE GAME (EXTRA)"
+                                                : "SATURN ASSETS ARE NOT INSTALLED");
+            opt_row_value(r, g_bSaturnBattleGame ? "ON" : "OFF", 1);
+            r->enabled = battleOk;
+            break;
+        case GR_WESTERN:
+            r = opt_row("WESTERN DIFFICULTY", "PS1 USA RULES IN OG AND DC (NOT TRAINING)");
+            opt_row_value(r, g_bWesternDifficultyOption ? "ON" : "OFF", 1);
+            break;
+        case GR_HD:
+            r = opt_row("HD MODE", "HD BACKGROUNDS, TEXTURES AND FONTS. NEEDS RESTART");
+            opt_row_value(r, s_cfgHd ? "ON" : "OFF", 1);
+            break;
+        case GR_INTROS:
+            r = opt_row("SKIP INTROS", "LOGO, OPENING MOVIE, PRESS ANY BUTTON");
+            opt_row_value(r, g_bQolSkipIntros ? "ON" : "OFF", 1);
+            break;
+        case GR_DOORS:
+            r = opt_row("SKIP DOORS (AUTO)", "DOOR ANIMATIONS SKIP THEMSELVES");
+            opt_row_value(r, g_bQolAutoSkipDoors ? "ON" : "OFF", 1);
+            break;
+        case GR_QSAVE:
+            r = opt_row("QUICK SAVE", qhelp);
+            opt_row_value(r, g_bQolQuickSave ? "ON" : "OFF", 1);
+            break;
+        case GR_QTURN:
+            r = opt_row("QUICK TURN", "HOLD DOWN + RUN FOR A 180 DEGREE TURN");
+            opt_row_value(r, g_bQolQuickTurn ? "ON" : "OFF", 1);
+            break;
+        case GR_QKNIFE: {
+            // Which pad button it is on right now, so the line says "L2" and not "a hotkey".
+            char pb[12];
+            const int bit = QolPadHotkeyBit(HK_QKNIFE);
+            snprintf(qkhelp, sizeof(qkhelp), "%s: SLASH, THEN YOUR WEAPON BACK",
+                     bit >= 0 ? pad_name(bit, pb, sizeof(pb)) : "SET A HOTKEY ON INPUT");
+            r = opt_row("QUICK KNIFE", qkhelp);
+            opt_row_value(r, g_bQolQuickKnife ? "ON" : "OFF", 1);
+            break;
+        }
+        case GR_TEXT:
+            r = opt_row("SKIP DIALOGUE", "PRESS A BUTTON TO FINISH / SKIP TEXT");
+            opt_row_value(r, g_bQolSkipDialogue ? "ON" : "OFF", 1);
+            break;
+        case GR_BG:
+            r = opt_row("RUN IN BACKGROUND", "KEEP PLAYING WHEN THE WINDOW LOSES FOCUS");
+            opt_row_value(r, g_bQolRunInBackground ? "ON" : "OFF", 1);
+            break;
+        case GR_RESTART:
+            r = opt_row("APPLY AND RESTART", restart ? "RESTART THE GAME NOW WITH THE NEW SETTINGS"
+                                                     : "MODE, REGION, HD MODE AND LOOK UNCHANGED");
+            if (restart) opt_row_value(r, "NEEDED", 0);
+            r->enabled = restart;
+            break;
+        default:
+            opt_row("BACK", NULL);
+            break;
+        }
+    }
 
     int* cursor = &s_cursor[PAGE_GAME];
     opt_move_cursor(cursor, nav);
@@ -1191,8 +1583,8 @@ static void page_game(unsigned int nav)
     if (toggle && !enabled) {
         opt_sfx(SFX_TITLE_CANCEL);
     } else if (toggle) {
-        switch (*cursor) {
-        case 0: {
+        switch (ids[*cursor]) {
+        case GR_MODE: {
             // Step to the next mode whose folder is installed.
             const int d = (step != 0) ? step : 1;
             int mode = s_cfgMode;
@@ -1204,7 +1596,7 @@ static void page_game(unsigned int nav)
             else opt_sfx(SFX_TITLE_CANCEL);
             break;
         }
-        case 1:
+        case GR_REGION:
             if (region_available(!s_cfgRegion)) {
                 s_cfgRegion = !s_cfgRegion;
                 // The mode's overlay may not exist for the other region.
@@ -1214,23 +1606,27 @@ static void page_game(unsigned int nav)
                 opt_sfx(SFX_TITLE_CANCEL);
             }
             break;
-        case 2: g_bPs1EndingCredits = !g_bPs1EndingCredits; opt_sfx(SFX_TITLE_TYPE01); break;
-        case 3: g_bPs1FmvSubtitles = !g_bPs1FmvSubtitles; opt_sfx(SFX_TITLE_TYPE01); break;
-        case 4: g_bSkipUnskippableFmv = !g_bSkipUnskippableFmv; opt_sfx(SFX_TITLE_TYPE01); break;
-        case 5: g_bSaturnBattleGame = !g_bSaturnBattleGame; opt_sfx(SFX_TITLE_TYPE01); break;
-        case 6: g_bWesternDifficultyOption = !g_bWesternDifficultyOption; opt_sfx(SFX_TITLE_TYPE01); break;
-        case 7:
+        case GR_CREDITS: g_bPs1EndingCredits = !g_bPs1EndingCredits; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_SUBS:    g_bPs1FmvSubtitles = !g_bPs1FmvSubtitles; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_SKIPFMV: g_bSkipUnskippableFmv = !g_bSkipUnskippableFmv; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_BATTLE:  g_bSaturnBattleGame = !g_bSaturnBattleGame; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_WESTERN: g_bWesternDifficultyOption = !g_bWesternDifficultyOption; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_HD:
             s_cfgHd = !s_cfgHd;
             ConfigFile_SetHdTextures(s_cfgHd);
             opt_sfx(SFX_TITLE_TYPE01);
             break;
-        case 8:  g_bQolSkipIntros = !g_bQolSkipIntros;         opt_sfx(SFX_TITLE_TYPE01); break;
-        case 9:  g_bQolAutoSkipDoors = !g_bQolAutoSkipDoors;   opt_sfx(SFX_TITLE_TYPE01); break;
-        case 10: g_bQolQuickSave = !g_bQolQuickSave;           opt_sfx(SFX_TITLE_TYPE01); break;
-        case 11:
+        case GR_INTROS: g_bQolSkipIntros = !g_bQolSkipIntros;           opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_DOORS:  g_bQolAutoSkipDoors = !g_bQolAutoSkipDoors;     opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_QSAVE:  g_bQolQuickSave = !g_bQolQuickSave;             opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_QTURN:  g_bQolQuickTurn = !g_bQolQuickTurn;             opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_QKNIFE: g_bQolQuickKnife = !g_bQolQuickKnife;           opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_TEXT:   g_bQolSkipDialogue = !g_bQolSkipDialogue;       opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_BG:     g_bQolRunInBackground = !g_bQolRunInBackground; opt_sfx(SFX_TITLE_TYPE01); break;
+        case GR_RESTART:
             if ((nav & NAV_CONFIRM) && !s_restarting) options_restart_now();
             break;
-        case 12:
+        default:
             if (nav & NAV_CONFIRM) { opt_goto(PAGE_ROOT); return; }
             break;
         }
@@ -1409,7 +1805,7 @@ static void page_bonus(unsigned int nav)
     s_rowCount = 0;
     // Row 0 is the switch; the characters and weapons below keep their own
     // numbering as `vc` (cursor row minus one).
-    OptRow* top = opt_row("UNLOCK ALL COSTUMES", "EVERY INSTALLED OUTFIT, FROM THE START");
+    OptRow* top = opt_row("UNLOCK ALL", "EVERY INSTALLED OUTFIT, FROM THE START");
     opt_row_value(top, g_bQolUnlockAllCostumes ? "ON" : "OFF", 1);
     for (int c = 0; c < BONUS_CHAR_COUNT; c++) {
         const int choices = outfit_choices(c);
@@ -1572,6 +1968,74 @@ void game_options_state(void)
 }
 
 // ---------------------------------------------------------------------------
+// The title's EXIT GAME
+// ---------------------------------------------------------------------------
+// The fourth row of the title menu (TitleScreen.cpp). Chained from title_state
+// like the options state: a screen with the same YES / NO prompt as the
+// options' EXIT GAME. NO goes back to the title with the cursor on EXIT GAME;
+// YES asks the window to close, which saves the settings on the way out.
+void game_exit_prompt_state(void)
+{
+    g_bGameActive = 0;
+    g_main_state_flags &= ~MSF_INTENSITY_RAMP;
+    g_main_state_flags = (g_main_state_flags & ~MSF_SCREEN_MODE_MASK) | MSF_SCREEN_STANDALONE;
+    g_fading_state = -1;
+    g_fading_counter = 0;
+    g_SpecialRoomLightState = (short)0xFFFF;
+    g_menu_choice_id = 0;
+    CenterScreenOrigin();
+
+    s_done = 0;
+    s_confirmQuit = 1;          // 1 = NO selected, 2 = YES selected
+    s_quitting = 0;
+    s_navPrev = ~0u;
+    s_navRepeat = 0;
+    s_swallowInput = 1;
+    opt_sfx_load();
+    Task_sleep(1);
+
+    while (!s_done) {
+        const unsigned int nav = opt_nav_read();
+        if (!s_quitting) {
+            if (nav & (NAV_LEFT | NAV_RIGHT | NAV_UP | NAV_DOWN)) {
+                s_confirmQuit = (s_confirmQuit == 1) ? 2 : 1;
+                opt_sfx(SFX_TITLE_TYPE01);
+            }
+            if (nav & NAV_CANCEL) {
+                s_done = 1;
+                opt_sfx(SFX_TITLE_CANCEL);
+            } else if (nav & NAV_CONFIRM) {
+                if (s_confirmQuit == 2) {
+                    s_quitting = 1;
+                    opt_sfx(SFX_TITLE_TYPE02);
+                    plat_request_quit();
+                } else {
+                    s_done = 1;
+                    opt_sfx(SFX_TITLE_CANCEL);
+                }
+            }
+        }
+
+        opt_draw_frame("EXIT GAME");
+        const int y = 84;
+        opt_rect(OPT_ROW_X - 4, y - 8, 288 + 8, 52, 0x30, 40);
+        opt_text(OPT_ROW_X + 8, y, COL_SELECTED, "EXIT TO THE DESKTOP?");
+        opt_text(OPT_ROW_X + 8,  y + 22, s_confirmQuit == 1 ? COL_SELECTED : COL_NORMAL,
+                 s_confirmQuit == 1 ? "> NO" : "  NO");
+        opt_text(OPT_ROW_X + 80, y + 22, s_confirmQuit == 2 ? COL_SELECTED : COL_NORMAL,
+                 s_confirmQuit == 2 ? "> YES" : "  YES");
+        if (s_quitting) opt_text(OPT_ROW_X, OPT_HELP_Y - 14, COL_GOOD, "CLOSING...");
+        Task_sleep(1);
+    }
+
+    opt_sfx_free();
+    CenterScreenOrigin();
+    set_scene_render_param(0xc0);
+    title_resume_on_exit();
+    Task_chain((void*)title_state);
+}
+
+// ---------------------------------------------------------------------------
 // The in-game menu
 // ---------------------------------------------------------------------------
 // Opened by check_menus_state (GameLoop.cpp) where the original opens its
@@ -1585,6 +2049,8 @@ void ingame_options_menu(void)
 {
     Task_suspend(0);
     s_wantTitle = 0;
+    s_wantQuit = 0;
+    s_confirmKind = 0;
 
     // As the original: the screen border flag is lifted while the menu is up.
     g_controllerConfig = g_controllerConfig & 0xef;
@@ -1638,6 +2104,7 @@ void ingame_options_menu(void)
         switch (s_page) {
         case PAGE_DISPLAY: page_display(nav);       break;
         case PAGE_INPUT:   page_input(nav);         break;
+        case PAGE_GAME:    page_game(nav);          break;
         default:           page_root_ingame(nav);   break;
         }
         Task_sleep(1);
@@ -1647,6 +2114,10 @@ void ingame_options_menu(void)
     // options_menu_exit), then the game is put back.
     opt_sfx_free();
     display_apply();
+    // What the pages and the hotkeys changed (QoL switches, PS1 look, hotkeys)
+    // goes to config.ini now: unlike the title menu's, this one has no
+    // restart-on-exit save.
+    ConfigFile_SaveQol();
     StMask(0, 3);
     set_fading(2, 0x800);
     g_main_state_flags = (g_main_state_flags & ~MSF_SCREEN_MODE_MASK) | MSF_SCREEN_STANDALONE;
@@ -1675,6 +2146,8 @@ void ingame_options_menu(void)
     // BACK TO TITLE is the soft reset (F9 twice): game_loop sees the flag on its
     // next frame and chains the title.
     if (s_wantTitle) g_resetGameFlag = 1;
+    // EXIT GAME: the same close request the title menu's EXIT GAME makes.
+    if (s_wantQuit) plat_request_quit();
 
     Task_Resume(0);
     Task_exit();    // does not return

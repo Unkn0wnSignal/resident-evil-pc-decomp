@@ -15,6 +15,10 @@
 #include <stdlib.h>   // malloc/free for plat_file_read_all
 #include <string.h>
 
+// [QoL] RunInBackground (Globals.cpp): declared here, this file does not take Globals.h.
+extern bool g_bQolRunInBackground;
+extern BOOL g_bWindowFocused;
+
 // Cached system wave-out volume, owned by Globals.cpp. Declared here rather
 // than pulled in through Globals.h: that header redefines OutputDebugStringA
 // (see the fail-fast note in src/DebugPrint.h) and would break plat_debug_output.
@@ -65,6 +69,9 @@ int plat_key_state(int vk)
     // 0x100 on the raw pad word and turned the inventory key into the
     // START+0x100 options chord).
     if (vk == 0) return 0;
+    // [QoL] RunInBackground: the game keeps running unfocused, but what is typed
+    // in another window must not drive it (GetAsyncKeyState is global).
+    if (g_bQolRunInBackground && !g_bWindowFocused) return 0;
     if (s_testKeyCount < 0) {
         s_testT0 = timeGetTime();
         PlatLoadTestKeys();

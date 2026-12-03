@@ -2036,6 +2036,21 @@ bool           g_bQolSkipIntros = false;
 bool           g_bQolAutoSkipDoors = false;
 bool           g_bQolQuickSave = false;
 bool           g_bQolQuickTurn = false;
+bool           g_bQolQuickKnife = false;
+bool           g_bQolSkipDialogue = false;
+int            g_iQolQkRequest = 0;
+bool           g_bQolRunInBackground = false;
+bool           g_bQolShowFps = false;
+int            g_iPostLive = 0;
+BOOL           g_bPostChainActive = FALSE;
+int            g_iPostScaleBuilt = 1;
+int            g_iPostDownStart = 0;      // what this run started with (ConfigFile_Load)
+int            g_iPostCrtStart = 0;
+// F2 CRT, F3 FPS, F5 quick save, F9 quick load, F6 / F7 slot -/+, F8 reset.
+unsigned char  g_QolHotkeys[HK_COUNT] = { 0x71, 0x72, 0x74, 0x78, 0x75, 0x76, 0x77, 0 };   // QUICK KNIFE: no key by default
+// The same hotkeys on the gamepad: a pad mask bit (0-31), -1 = none, -2 = the
+// default (L3 quick save, R3 quick load, L2 quick knife, nothing for the rest).
+short          g_QolPadHotkeys[HK_COUNT] = { -2, -2, -2, -2, -2, -2, -2, -2 };
 bool           g_bQolUnlockAllCostumes = false;
 bool           g_bSaturnBattleGame = false;
 bool           g_bWesternDifficultyOption = false;
