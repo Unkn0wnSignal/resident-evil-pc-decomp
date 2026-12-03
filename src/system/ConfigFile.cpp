@@ -61,7 +61,7 @@ const OwnedKey kGameKeys[] = {
     { "Game",   "BattleGame" },
     { "Game",   "WesternDifficulty" },
     { "Textures", "HdTextures" },
-    // EXTRAS page (GameOptions.cpp). Preset is written empty: the explicit
+    // GAME and DISPLAY pages (GameOptions.cpp). Preset is written empty: the explicit
     // Downsample / CRT keys below are the menu's, and a leftover Preset=PS1
     // would force them back on at every start.
     { "QoL",    "SkipIntros" },
@@ -75,7 +75,46 @@ const OwnedKey kGameKeys[] = {
     { "Video",  "CRTScanlines" },
     { "Video",  "CRTMask" },
     { "Video",  "CRTCurvature" },
+    // Appended after the original block so the indices above stay put.
+    { "QoL",    "RunInBackground" },
+    { "QoL",    "ShowFps" },
+    { "Video",  "LivePostFx" },
+    { "Hotkeys", "Crt" },
+    { "Hotkeys", "Fps" },
+    { "Hotkeys", "QuickSave" },
+    { "Hotkeys", "QuickLoad" },
+    { "Hotkeys", "SlotPrev" },
+    { "Hotkeys", "SlotNext" },
+    { "Hotkeys", "Reset" },
+    { "PadHotkeys", "Crt" },
+    { "PadHotkeys", "Fps" },
+    { "PadHotkeys", "QuickSave" },
+    { "PadHotkeys", "QuickLoad" },
+    { "PadHotkeys", "SlotPrev" },
+    { "PadHotkeys", "SlotNext" },
+    { "PadHotkeys", "Reset" },
+    { "QoL",    "QuickTurn" },          // appended last so no index above moves
+    { "Hotkeys",    "QuickKnife" },     // 37: the QUICK KNIFE hotkey, keyboard
+    { "PadHotkeys", "QuickKnife" },     // 38: ... and gamepad
+    { "QoL",    "QuickKnife" },         // 39: the switch
+    { "QoL",    "SkipDialogue" },       // 40: appended last, after QuickKnife (the other agent first used 37)
 };
+// The first QoL key in the table: ConfigFile_SaveQol writes from here on.
+const int kFirstQolKey = 8;
+// The in-game GAME page also changes these three (Ps1EndingCredits,
+// Ps1FmvSubtitles, SkipUnskippableFmv), so the QoL-only save writes them too.
+// Mode, region, battle game, Western difficulty and HD mode stay out of it:
+// they are not on the in-game page.
+const int kFirstInGameGameKey = 2;
+const int kLastInGameGameKey  = 4;
+const char* const kHotkeyKeyNames[HK_COUNT] = {
+    "Crt", "Fps", "QuickSave", "QuickLoad", "SlotPrev", "SlotNext", "Reset", "QuickKnife",
+};
+// Where a hotkey sits in kGameKeys / the game[] array. The first seven were laid
+// out as 22+h and 29+h; QUICK KNIFE, added later, is appended at the end so that
+// no index above moves.
+inline int HotkeyKeyIndex(int h) { return h < 7 ? 22 + h : 37; }
+inline int HotkeyPadIndex(int h) { return h < 7 ? 29 + h : 38; }
 
 // -1 = not chosen in the menu: write what is running.
 int s_hdTexturesPending = -1;
@@ -466,22 +505,59 @@ void ConfigFile_EnsureExists(void)
         "; 1 = door animations skip themselves (otherwise hold a direction or\n"
         "; the cancel button to skip one by hand).\n"
         "AutoSkipDoors=0\n"
-        "; 1 = F5 quick-saves and F7 quick-loads (keyboard only). It uses a slot of\n"
-        "; its own (savedat100.dat), costs no ink ribbon and does not count as a\n"
-        "; save. Works only while you are in control: not in menus, doors,\n"
-        "; cutscenes or while being attacked.\n"
+        "; 1 = quick saves, keyboard only (hotkeys under [Hotkeys]: F5 save, F9\n"
+        "; load, F6 / F7 previous / next slot). Ten slots, savedat100.dat ..\n"
+        "; savedat109.dat, no ink ribbon, not counted as a save. Works only while\n"
+        "; you are in control: not in menus, doors, cutscenes or when attacked.\n"
         "QuickSave=0\n"
         "; 1 = hold Down + Run to spin 180 degrees in about a quarter of a second.\n"
-        "; (config only: not on the OPTIONS menu, so the menu never rewrites it)\n"
+        "; Also under OPTIONS > GAME.\n"
         "QuickTurn=0\n"
+        "; 1 = keep running when the window is not the one in focus (input is\n"
+        "; ignored meanwhile). 0 = pause, as the original does.\n"
+        "; 1 = the QUICK KNIFE hotkey (a pad button, L2 by default; see [Hotkeys] and\n"
+        "; [PadHotkeys]) slashes with the knife, then puts your weapon back.\n"
+        "QuickKnife=0\n"
+        "; 1 = a press of Action or Cancel finishes the text being typed; on a timed\n"
+        "; page (cutscene dialogue) it moves on at once. Also on OPTIONS > GAME.\n"
+        "SkipDialogue=0\n"
+        "RunInBackground=0\n"
+        "; 1 = show the frame rate (hotkey below).\n"
+        "ShowFps=0\n"
         "; 1 = every outfit (RE1, Alt, PC, DC, Saturn) can be chosen from the\n"
         "; start, without the unlock having been earned. Nothing is written to\n"
         "; bonus.dat, so turning this off hides them again.\n"
         "UnlockAllCostumes=0\n"
         "\n"
+        "[Hotkeys]\n"
+        "; Keyboard hotkeys (F1-F12, a letter or a digit). Rebind them on\n"
+        "; OPTIONS > INPUT. F1 is the debug menu, F10 opens the window menu.\n"
+        "Crt=F2\n"
+        "Fps=F3\n"
+        "QuickSave=F5\n"
+        "QuickLoad=F9\n"
+        "SlotPrev=F6\n"
+        "SlotNext=F7\n"
+        "Reset=F8\n"
+        "QuickKnife=NONE\n"
+        "; Any of them can be NONE.\n"
+        "\n"
+        "[PadHotkeys]\n"
+        "; The same hotkeys on the gamepad: default, none, or a pad button number as\n"
+        "; shown on OPTIONS > INPUT. default = L3 for QuickSave, R3 for QuickLoad,\n"
+        "; nothing for the others.\n"
+        "Crt=default\n"
+        "Fps=default\n"
+        "QuickSave=default\n"
+        "QuickLoad=default\n"
+        "SlotPrev=default\n"
+        "SlotNext=default\n"
+        "Reset=default\n"
+        "QuickKnife=default\n"
+        "\n"
         "[Debug]\n"
-        "; Master switch for the port-added debug features: F1 debug menu, F6\n"
-        "; texture viewer, F8 collision overlay. 0 = off, 1 = on.\n"
+        "; Master switch for the port-added debug features: F1 debug menu, F11\n"
+        "; texture viewer, F12 collision overlay. 0 = off, 1 = on.\n"
         "EnableDebug=%d\n"
         "\n"
         "[Player]\n"
@@ -554,6 +630,8 @@ BOOL ConfigFile_Load(void)
             g_iPostCrt = 1;
         }
     }
+    g_iPostDownStart = g_iPostDownsample;       // for the menu's "needs a restart" test
+    g_iPostCrtStart  = g_iPostCrt;
     if (g_iPostScale < 1) g_iPostScale = 1;
     if (g_iPostScale > 8) g_iPostScale = 8;
     if (g_iCrtScanlines < 0) g_iCrtScanlines = 0;  if (g_iCrtScanlines > 100) g_iCrtScanlines = 100;
@@ -645,6 +723,29 @@ BOOL ConfigFile_Load(void)
     g_bQolAutoSkipDoors     = ReadInt(path, "QoL", "AutoSkipDoors",     0) != 0;
     g_bQolQuickSave         = ReadInt(path, "QoL", "QuickSave",         0) != 0;
     g_bQolQuickTurn         = ReadInt(path, "QoL", "QuickTurn",         0) != 0;
+    g_bQolQuickKnife        = ReadInt(path, "QoL", "QuickKnife",        0) != 0;
+    g_bQolSkipDialogue      = ReadInt(path, "QoL", "SkipDialogue",      0) != 0;
+    g_bQolRunInBackground   = ReadInt(path, "QoL", "RunInBackground",   0) != 0;
+    g_bQolShowFps           = ReadInt(path, "QoL", "ShowFps",           0) != 0;
+    g_iPostLive             = ReadInt(path, "Video", "LivePostFx",      0);
+    for (int h = 0; h < HK_COUNT; ++h) {
+        char text[24] = "";
+        if (ReadValue(path, "Hotkeys", kHotkeyKeyNames[h], text, sizeof(text))) {
+            const int vk = ConfigFile_ParseKey(Trim(text));
+            if (vk > 0) g_QolHotkeys[h] = (unsigned char)vk;
+            else if (vk < 0) g_QolHotkeys[h] = 0;               // NONE
+        }
+        char padText[24] = "";
+        if (ReadValue(path, "PadHotkeys", kHotkeyKeyNames[h], padText, sizeof(padText))) {
+            const char* t = Trim(padText);
+            if (_stricmp(t, "none") == 0)         g_QolPadHotkeys[h] = QOL_PADHK_NONE;
+            else if (_stricmp(t, "default") == 0 || t[0] == '\0') g_QolPadHotkeys[h] = QOL_PADHK_DEFAULT;
+            else {
+                const int bit = atoi(t);
+                g_QolPadHotkeys[h] = (short)((bit >= 0 && bit < 32) ? bit : QOL_PADHK_NONE);
+            }
+        }
+    }
     g_bQolUnlockAllCostumes = ReadInt(path, "QoL", "UnlockAllCostumes", 0) != 0;
     // Port-added: high-resolution texture replacement and the dump that feeds
     // it (system/HdTextures.h).
@@ -665,7 +766,7 @@ BOOL ConfigFile_Load(void)
 }
 
 // ---------------------------------------------------------------------------
-static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
+static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn, int firstGameKey = 0)
 {
     const char* path = ConfigFile_Find();
 
@@ -737,14 +838,37 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn)
         snprintf(game[16], sizeof(game[16]), "%d", g_iCrtScanlines);
         snprintf(game[17], sizeof(game[17]), "%d", g_iCrtMask);
         snprintf(game[18], sizeof(game[18]), "%d", g_iCrtCurvature);
+        snprintf(game[19], sizeof(game[19]), "%d", g_bQolRunInBackground ? 1 : 0);
+        snprintf(game[20], sizeof(game[20]), "%d", g_bQolShowFps ? 1 : 0);
+        snprintf(game[21], sizeof(game[21]), "%d", g_iPostLive);
+        for (int h = 0; h < HK_COUNT; ++h) {
+            ConfigFile_KeyName(g_QolHotkeys[h], game[HotkeyKeyIndex(h)], sizeof(game[HotkeyKeyIndex(h)]));
+        }
+        for (int h = 0; h < HK_COUNT; ++h) {
+            const int v = g_QolPadHotkeys[h];
+            char* out = game[HotkeyPadIndex(h)];
+            const size_t outSize = sizeof(game[HotkeyPadIndex(h)]);
+            if (v == QOL_PADHK_DEFAULT)   snprintf(out, outSize, "default");
+            else if (v < 0)               snprintf(out, outSize, "none");
+            else                          snprintf(out, outSize, "%d", v);
+        }
+        snprintf(game[36], sizeof(game[36]), "%d", g_bQolQuickTurn ? 1 : 0);
+        snprintf(game[39], sizeof(game[39]), "%d", g_bQolQuickKnife ? 1 : 0);
+        snprintf(game[40], sizeof(game[40]), "%d", g_bQolSkipDialogue ? 1 : 0);
         for (int i = 0; i < kGameKeyCount; ++i) {
+            if (i < firstGameKey &&
+                !(i >= kFirstInGameGameKey && i <= kLastInGameGameKey)) {
+                continue;       // QoL-only save: skip the keys the in-game menu cannot change
+            }
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }
         // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
         // of its own - SideDef above is the 1997 installer's blob, which the
         // game reads and writes back but never applies to the live table.
-        HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
-        SetValue("Input", "PadDef", padHex, lines, &count);
+        if (firstGameKey == 0) {
+            HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
+            SetValue("Input", "PadDef", padHex, lines, &count);
+        }
     }
 
     f = fopen(path, "w");
@@ -770,6 +894,53 @@ void ConfigFile_Save(void)
 void ConfigFile_SaveGameSettings(int gameMode, int regionJpn)
 {
     SaveKeys(TRUE, gameMode, regionJpn);
+}
+
+void ConfigFile_SaveQol(void)
+{
+    // Mode and region are not written from this index on, so 0 is never used.
+    SaveKeys(TRUE, 0, 0, kFirstQolKey);
+}
+
+const char* ConfigFile_KeyName(int vk, char* buf, size_t size)
+{
+    if (vk == 0) {
+        snprintf(buf, size, "NONE");
+    } else if (vk >= 0x70 && vk <= 0x7B) {
+        snprintf(buf, size, "F%d", vk - 0x70 + 1);
+    } else if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
+        snprintf(buf, size, "%c", vk);
+    } else if (vk == 0x0D) {
+        snprintf(buf, size, "ENTER");
+    } else if (vk == 0x20) {
+        snprintf(buf, size, "SPACE");
+    } else {
+        snprintf(buf, size, "0x%02X", vk & 0xFF);
+    }
+    return buf;
+}
+
+int ConfigFile_ParseKey(const char* text)
+{
+    if (text == NULL || text[0] == '\0') return 0;
+    if (_stricmp(text, "none") == 0) return -1;         // explicitly no key
+    char t[16];
+    size_t n = 0;
+    for (; text[n] != '\0' && n < sizeof(t) - 1; ++n) {
+        const char c = text[n];
+        t[n] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+    }
+    t[n] = '\0';
+
+    if (t[0] == 'F' && t[1] >= '1' && t[1] <= '9') {
+        const int f = atoi(t + 1);
+        if (f >= 1 && f <= 12) return 0x70 + f - 1;
+    }
+    if (n == 1 && ((t[0] >= '0' && t[0] <= '9') || (t[0] >= 'A' && t[0] <= 'Z'))) return t[0];
+    if (strcmp(t, "ENTER") == 0) return 0x0D;
+    if (strcmp(t, "SPACE") == 0) return 0x20;
+    const long v = strtol(t, NULL, 0);          // 0x77 or 119
+    return (v > 0 && v < 255) ? (int)v : 0;
 }
 
 void ConfigFile_SetHdTextures(int enabled)

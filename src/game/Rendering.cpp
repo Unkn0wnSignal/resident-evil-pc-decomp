@@ -549,9 +549,9 @@ void FrameRateGovernor(void)
                 }
             }
 
-            // Collision boundary overlay ([Debug] ShowCollision, F8) - drawn
+            // Collision boundary overlay ([Debug] ShowCollision, F12) - drawn
             // only while debug features are enabled (the flag is set from
-            // config.ini / the F8 toggle under the same gate, and the draw
+            // config.ini / the F12 toggle under the same gate, and the draw
             // itself early-returns on it). Between the background and the 3D
             // so characters occlude the outlines and it reads as geometry
             // lying on the floor.
@@ -1636,6 +1636,13 @@ void UpdateMessageDisplay(void)
     g_TextureDesc.pivotY = 0;
     g_SpriteAsyncFlag = 0;
 
+    // [QoL] SkipDialogue: a press of Action or Cancel (never a held button, so
+    // holding RUN when a cutscene starts skips nothing) first finishes the page
+    // being typed, then brings forward a timed page break or auto-dismiss.
+    // qolBurst is how many characters / line steps one press may consume.
+    const int qolSkipPress = g_bQolSkipDialogue && (g_PlayerDpadPressed & 0xC000) != 0;
+    int qolBurst = 0;
+
     switch (g_MessageStateCounter) {
 
     // === State 0: Initialize message display ===
@@ -1652,6 +1659,10 @@ void UpdateMessageDisplay(void)
 
     // === State 1: Character-by-character text reveal ===
     case 1:
+        if (qolSkipPress) {
+            g_MessageCharTimer = 1;     // the timer below reaches 0 at once
+            qolBurst = 600;
+        }
         bVar1 = g_MessageCharTimer;
         g_MessageCharTimer = g_MessageCharTimer - 1;
 
@@ -1705,6 +1716,13 @@ void UpdateMessageDisplay(void)
             g_MessageLineCounter = lineCount + 1;
             if (lineCount < 5) {
                 g_MessageCharTimer = g_MessageCharTimer + 1;
+                if (qolBurst > 0) {
+                    // Take the rest of this newline's frames now.
+                    qolBurst--;
+                    lineCount = g_MessageLineCounter;
+                    bVar1 = *pbVar3;
+                    goto state1_process_char;
+                }
                 message_render_chars();
                 return;
             }
@@ -1779,6 +1797,15 @@ state1_case2:
 msg_skip_char:
             g_MessageCurrentPtr++;
             g_MessageCharTimer = g_MessageCharDelay;
+            if (qolBurst > 0 && g_MessageStateCounter == 1) {
+                // SkipDialogue: keep typing this frame instead of drawing one
+                // character and waiting for the next.
+                qolBurst--;
+                pbVar3 = g_MessageCurrentPtr;
+                bVar1 = *pbVar3;
+                lineCount = g_MessageLineCounter;
+                goto state1_process_char;
+            }
             goto state1_default;
         }
 
@@ -1825,6 +1852,7 @@ msg_skip_char:
 
     // === State 3: Post-newline delay ===
     case 3:
+        if (qolSkipPress) g_MessageCharTimer = 1;     // SkipDialogue: end the delay now
         g_MessageCharTimer = g_MessageCharTimer - 1;
         if (g_MessageCharTimer == 0) {
             g_MessageStateCounter = 1;
@@ -1847,7 +1875,16 @@ msg_skip_char:
         const short ynCursorX = (GetAssetVersion() != 0) ? 0xa0 : 208;
         const short ynTextX = ynCursorX + ynGlyphW;
 
-        if ((g_PlayerDpadPressed & 0x4000) == 0) {
+        // Port-added: the cancel button (RUN/CANCEL, B on an Xbox pad) answers NO.
+        // g_menu_choice_id bit 0 is the cursor (0 = Yes, 1 = No); setting it and
+        // falling through to the confirm path below dismisses the prompt with No,
+        // for every yes/no prompt (picking up an item, using a key...).
+        const int cancelPressed = (g_PlayerDpadPressed & 0x8000) != 0;
+        if (cancelPressed) {
+            g_menu_choice_id = g_menu_choice_id | 1;
+        }
+
+        if ((g_PlayerDpadPressed & 0x4000) == 0 && !cancelPressed) {
             if ((g_PlayerPadHeld & (0x2000 | 0x8000)) != 0) {
                 g_menu_choice_id = g_menu_choice_id ^ 1;
                 g_MessageCharTimer = 0;
@@ -1889,7 +1926,7 @@ msg_skip_char:
             return;
         }
 
-        // Confirm pressed: dismiss message
+        // Confirm (or cancel, answering No) pressed: dismiss message
         g_menu_choice_id = g_menu_choice_id & 0x7f;
         g_message_flags = g_messageFlagsBackup;
         handle_message_post_action();
@@ -1911,6 +1948,7 @@ msg_skip_char:
 
     // === State 6: Auto-dismiss after timeout ===
     case 6:
+        if (qolSkipPress) g_MessageCharTimer = 1;     // SkipDialogue: dismiss it now
         g_MessageCharTimer = g_MessageCharTimer - 1;
         if (g_MessageCharTimer == 0) {
             g_menu_choice_id = g_menu_choice_id & 0x7f;

@@ -52,6 +52,28 @@ void plat_request_quit(void)
     g_bQuitFlag = TRUE;
 }
 
+int plat_keyboard_reset_is_polled(void)
+{
+    return 1;       // no window procedure here: the game polls the key
+}
+
+// The Linux build has no key handler, so the reset is done here: the in-game
+// "return to title?" prompt, and the soft reset behind a second press. (The
+// Win32 handler also toggles the exit prompt on the title; Linux has none.)
+void plat_inject_key_down(int vk)
+{
+    if (vk != QOL_VK_PAD_RESET) return;
+    if (g_blockF9Flag == 1 || g_mciVideoDeviceID != 0) return;
+    if (g_playingGameFlag == 0) return;
+    if (g_displayReturnToTitleScreen_Flag == 0) {
+        g_displayReturnToTitleScreen_Flag = 1;
+    } else {
+        g_displayReturnToTitleScreen_Flag = 0;
+        g_pressF9Flag = 0;
+        g_resetGameFlag = 1;
+    }
+}
+
 BOOL plat_display_desktop_size(int* width, int* height)
 {
     SDL_DisplayMode mode;
@@ -235,7 +257,7 @@ int main(int argc, char** argv)
                 }
                 else if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     g_bWindowFocused = FALSE;
-                    PauseSounds();
+                    if (!g_bQolRunInBackground) PauseSounds();
                 }
                 else if (e.window.event == SDL_WINDOWEVENT_CLOSE) running = 0;
                 else if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
@@ -273,7 +295,7 @@ int main(int argc, char** argv)
             SDL_GL_SetSwapInterval(g_bVSync ? 1 : 0);
         }
 
-        if (!g_bWindowFocused) { SDL_Delay(1); continue; }
+        if (!g_bWindowFocused && !g_bQolRunInBackground) { SDL_Delay(1); continue; }
 
         DWORD now = plat_time_ms();
 

@@ -216,10 +216,17 @@ static int s_titleFontMenu = 0;
 // Set by game_options_state before it chains back: the title then opens
 // straight on the menu, cursor on OPTIONS, instead of on PRESS START BUTTON.
 static int s_titleResumeMenu = 0;
+static int s_titleResumeExit = 0;       // ... with the cursor on EXIT GAME rather than OPTIONS
 
 void title_resume_on_menu(void)
 {
     s_titleResumeMenu = 1;
+}
+
+void title_resume_on_exit(void)
+{
+    s_titleResumeMenu = 1;
+    s_titleResumeExit = 1;
 }
 
 // The Director's Cut's rows 3-6 are its difficulty submenu and its page 9 /
@@ -244,6 +251,7 @@ static int title_battle_item(void)
 #define DC_TITLE_EXTRA_ITEM    8
 #define DC_TITLE_EXTRAS_FIRST  9
 #define TITLE_OPTIONS_ITEM     12
+#define TITLE_EXIT_ITEM        13      // EXIT GAME, under OPTIONS: a YES / NO prompt (GameOptions.cpp)
 
 // The EXTRA submenu: the extra game modes, then BACK. A new mode is one more
 // entry ahead of BACK here, a strip in kTitleStrips and a case in title_state().
@@ -256,8 +264,9 @@ static int title_battle_item(void)
 #define TITLE_STRIP_OPTIONS    3
 #define TITLE_STRIP_BATTLE     4
 #define TITLE_STRIP_BACK       5
+#define TITLE_STRIP_EXIT       6
 static const char* const kTitleStrips[] = {
-    "NEW GAME", "LOAD GAME", "EXTRA", "OPTIONS", "BATTLE GAME", "BACK",
+    "NEW GAME", "LOAD GAME", "EXTRA", "OPTIONS", "BATTLE GAME", "BACK", "EXIT GAME",
 };
 #define TITLE_STRIP_COUNT  ((int)(sizeof(kTitleStrips) / sizeof(kTitleStrips[0])))
 
@@ -279,6 +288,7 @@ static int title_main_items(unsigned char* out)
     out[n++] = 2;                                   // LOAD GAME
     if (saturn_battle_offered()) out[n++] = (unsigned char)title_extra_item();
     out[n++] = TITLE_OPTIONS_ITEM;
+    out[n++] = TITLE_EXIT_ITEM;
     return n;
 }
 
@@ -289,6 +299,7 @@ static int title_strip_of(int selectionId)
     if (selectionId == 1) return TITLE_STRIP_NEW_GAME;
     if (selectionId == 2) return TITLE_STRIP_LOAD_GAME;
     if (selectionId == TITLE_OPTIONS_ITEM) return TITLE_STRIP_OPTIONS;
+    if (selectionId == TITLE_EXIT_ITEM) return TITLE_STRIP_EXIT;
     if (selectionId == title_extra_item()) return TITLE_STRIP_EXTRA;
     if (selectionId == title_extras_first()) return TITLE_STRIP_BATTLE;
     if (selectionId == title_extras_first() + 1) return TITLE_STRIP_BACK;
@@ -556,7 +567,7 @@ static void title_draw_strip(unsigned char brightness, int texturePage, int slot
 
 static void title_draw_font_menu(unsigned char brightness, unsigned char selectionId)
 {
-    unsigned char rows[4];
+    unsigned char rows[6];
     int count;
 
     const int first = title_extras_first();
@@ -567,8 +578,11 @@ static void title_draw_font_menu(unsigned char brightness, unsigned char selecti
         count = title_main_items(rows);
     }
 
-    const int pitch = (count > 3) ? TITLE_MENU_PITCH_TIGHT : TITLE_MENU_PITCH;
-    const int top = TITLE_MENU_SCREEN_Y - ((count > 3) ? 4 : 0);
+    // Three lines keep the original art's pitch, four close up to 14, and five
+    // (EXTRA offered as well) to the strip height itself, starting a little
+    // higher so the block ends about where the four-line one does.
+    const int pitch = (count > 4) ? 12 : (count > 3) ? TITLE_MENU_PITCH_TIGHT : TITLE_MENU_PITCH;
+    const int top = TITLE_MENU_SCREEN_Y - ((count > 4) ? 7 : (count > 3) ? 4 : 0);
     for (int i = 0; i < count; i++) {
         const int strip = title_strip_of(rows[i]);
         if (strip < 0) continue;
@@ -816,7 +830,7 @@ void update_title_options(void)
 		// OPTIONS leaves the title for its own state. No logo voice: that
 		// belongs to starting a game.
 		if (s_titleFontMenu && ((g_PlayerPadPressed & 0xeff) || sidewinderPress) &&
-		    g_titleSelectionId == TITLE_OPTIONS_ITEM) {
+		    (g_titleSelectionId == TITLE_OPTIONS_ITEM || g_titleSelectionId == TITLE_EXIT_ITEM)) {
 			play_sfx(SFX_BANKS, SFX_TITLE_TYPE01);
 			g_titleOptionsFading = 12;
 			g_fade_type_id = 2;
@@ -839,7 +853,7 @@ void update_title_options(void)
 		if (s_titleFontMenu && (g_PlayerPadPressed & 0x5100)) {
 			// The font menu's rows are a list, not a run of ids (EXTRA comes
 			// and goes, OPTIONS is 12): step through it and wrap at both ends.
-			unsigned char rows[4];
+			unsigned char rows[6];
 			const int count = title_main_items(rows);
 			int at = 0;
 			for (int i = 0; i < count; i++) {
@@ -1069,7 +1083,7 @@ void title_state(void)
         g_titleMode = 1;
         g_titleOptionsFading = 2;
         g_titleDemoTime = 0x708;
-        g_titleSelectionId = TITLE_OPTIONS_ITEM;
+        g_titleSelectionId = s_titleResumeExit ? TITLE_EXIT_ITEM : TITLE_OPTIONS_ITEM;
     } else if (g_bQolSkipIntros) {
         // [QoL] SkipIntros: PRESS ANY BUTTON is pressed for the player. These
         // are the writes the button press makes in update_title_options (mode 0,
@@ -1080,6 +1094,7 @@ void title_state(void)
         g_titleDemoTime = 0x708;
     }
     s_titleResumeMenu = 0;
+    s_titleResumeExit = 0;
 
     // empty_00497c10(0);
     // empty_0040abb0((void*)0, 0, 0, 0);
@@ -1127,6 +1142,12 @@ void title_state(void)
     // OPTIONS: a state of its own, which chains back here when it is left.
     if (g_titleSelectionId == TITLE_OPTIONS_ITEM) {
         Task_chain((void*)game_options_state);
+        return;
+    }
+
+    // EXIT GAME: a YES / NO prompt of its own; NO chains back here.
+    if (g_titleSelectionId == TITLE_EXIT_ITEM) {
+        Task_chain((void*)game_exit_prompt_state);
         return;
     }
 

@@ -29,6 +29,8 @@
 // config.ini [Video] (Globals.cpp) - declared here so this file needs no more
 // of Globals.h than it already gets.
 extern int g_iPostDownsample, g_iPostScale, g_iPostCrt;
+extern int g_iPostLive, g_iPostScaleBuilt;
+extern BOOL g_bPostChainActive;
 extern int g_iCrtScanlines, g_iCrtMask, g_iCrtCurvature;
 
 // ---------------------------------------------------------------------------
@@ -357,7 +359,9 @@ static bool BuildPost(MarniDX::Impl* p)
 {
     p->downsample = g_iPostDownsample != 0;
     p->crt        = g_iPostCrt != 0;
-    if (!p->downsample && !p->crt) return false;
+    // [Video] LivePostFx=1 builds the chain even with both effects off (see
+    // MarniDX.cpp); the two switches are then read every frame in RunPost.
+    if (!p->downsample && !p->crt && g_iPostLive == 0) return false;
 
     p->scale   = g_iPostScale < 1 ? 1 : (g_iPostScale > 8 ? 8 : g_iPostScale);
     p->renderW = 320 * p->scale;
@@ -372,7 +376,7 @@ static bool BuildPost(MarniDX::Impl* p)
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, p->sceneDepth, 0);
     bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
 
-    if (ok && p->downsample && p->scale > 1) {
+    if (ok && p->scale > 1) {
         p->nativeTex = MakeTarget(320, 240, GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE);
         glGenFramebuffers(1, &p->nativeFbo);
         glBindFramebuffer(GL_FRAMEBUFFER, p->nativeFbo);
@@ -406,6 +410,8 @@ static bool BuildPost(MarniDX::Impl* p)
     // Invariant from here on: the scene target is bound except inside Present.
     glBindFramebuffer(GL_FRAMEBUFFER, p->sceneFbo);
     p->post = true;
+    g_bPostChainActive = TRUE;
+    g_iPostScaleBuilt = p->scale;
     fprintf(stderr, "[GL] post-processing on: %dx%d scene%s%s\n", p->renderW, p->renderH,
             p->downsample ? " -> 320x240 box" : "", p->crt ? " -> CRT" : "");
     return true;
@@ -421,7 +427,7 @@ static void RunPost(MarniDX::Impl* p)
 
     GLuint src = p->sceneTex;
     float srcW = (float)p->renderW, srcH = (float)p->renderH;
-    if (p->downsample && p->scale > 1) {
+    if (g_iPostDownsample != 0 && p->scale > 1 && p->boxProg != 0) {
         glBindFramebuffer(GL_FRAMEBUFFER, p->nativeFbo);
         glViewport(0, 0, 320, 240);
         glUseProgram(p->boxProg);
@@ -446,7 +452,7 @@ static void RunPost(MarniDX::Impl* p)
     glUniform2f(p->uFinOutSize, (float)p->dstW, (float)p->dstH);
     glUniform3f(p->uFinFx, (float)g_iCrtScanlines / 100.0f, (float)g_iCrtMask / 100.0f,
                 (float)g_iCrtCurvature / 100.0f);
-    glUniform1f(p->uFinCrt, p->crt ? 1.0f : 0.0f);
+    glUniform1f(p->uFinCrt, (g_iPostCrt != 0) ? 1.0f : 0.0f);   // live: F2 / the options menu
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
 }

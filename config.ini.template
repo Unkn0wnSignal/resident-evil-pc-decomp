@@ -44,6 +44,11 @@ CRT=0
 CRTScanlines=60
 CRTMask=30
 CRTCurvature=0
+; 1 = build the post-processing chain even with Downsample and CRT both off, so
+; the F2 hotkey and OPTIONS > DISPLAY can switch them on without a restart. The
+; game is then drawn at InternalScale x 320x240 and scaled to the window even
+; while both are off, which is a little softer than drawing straight to it.
+LivePostFx=0
 
 [Assets]
 ; Folder that holds the USA/ and JPN/ data trees. Relative paths are resolved
@@ -92,21 +97,70 @@ SkipIntros=0
 ; 1 = door animations skip themselves (otherwise hold a direction or the
 ; cancel button to skip one by hand).
 AutoSkipDoors=0
-; 1 = F5 quick-saves and F7 quick-loads (keyboard only). It uses a slot of its
-; own (savedat100.dat), costs no ink ribbon and does not count as a save.
+; 1 = quick saves, keyboard only (hotkeys under [Hotkeys]: F5 save, F9 load,
+; F6 / F7 previous / next slot). Ten slots (savedat100.dat .. savedat109.dat,
+; outside the 16 the save screen lists), no ink ribbon, not counted as a save.
 ; Works only while you are in control: not in menus, doors, cutscenes or while
-; being attacked.
+; being attacked. Off by default.
 QuickSave=0
 ; 1 = hold Down + Run (the dash button) to spin 180 degrees in about a quarter
-; of a second. Not while aiming. Config only: it is not on the OPTIONS menu
-; (the GAME page is full), so edit it here.
+; of a second. Not while aiming. Also under OPTIONS > GAME.
 QuickTurn=0
+; 1 = the QUICK KNIFE hotkey (L2 on the pad by default, no key; rebind it under
+; [Hotkeys] / [PadHotkeys] or on OPTIONS > INPUT) swaps the knife in, slashes,
+; and puts your weapon back. Each swap reads the weapon's files from disk, as
+; the pause menu does, so there is a short hitch. Needs the knife in your
+; inventory; if you are hit mid-way the weapon is put back at once. Also under
+; OPTIONS > GAME.
+QuickKnife=0
+; 1 = SKIP DIALOGUE: a press of Action or Cancel finishes the text being typed,
+; and a press on a timed page (cutscene dialogue) moves on at once. A held
+; button does nothing. Also on OPTIONS > GAME.
+SkipDialogue=0
+; 1 = keep running when the window is not the one in focus (input is ignored
+; meanwhile). 0 = pause, as the original does.
+RunInBackground=0
+; 1 = show the frame rate, top right (hotkey under [Hotkeys]).
+ShowFps=0
 ; 1 = every outfit (Alt, PC, DC, Saturn) can be chosen from the start, without
 ; the unlock having been earned. Only outfits whose model files are present
 ; (see the asset migrator) are offered. Nothing is written to bonus.dat.
 UnlockAllCostumes=0
 
+[Hotkeys]
+; Keyboard hotkeys: F2-F12 (not F10, which Windows takes for its window menu),
+; a letter or a digit. Rebind them on OPTIONS > INPUT. F1 is the debug menu.
+Crt=F2
+Fps=F3
+QuickSave=F5
+QuickLoad=F9
+SlotPrev=F6
+SlotNext=F7
+; The original's F9: press twice to return to the title (in game) or to exit.
+Reset=F8
+; Slash with the knife, then the weapon is back (needs QuickKnife=1 under [QoL]).
+QuickKnife=NONE
+; Any of them can be NONE (OPTIONS > INPUT: DEL clears the selected one).
+
+[PadHotkeys]
+; The same hotkeys on the gamepad: default, none, or a pad button number as
+; OPTIONS > INPUT numbers them. default = L3 for QuickSave, R3 for QuickLoad and
+; L2 for QuickKnife (whichever pad type is connected), nothing for the others -
+; Reset is blank on the pad until you bind it. The default pad layout no longer
+; uses L2 for Run (B / Circle still runs), so L2 is free for QuickKnife; a layout
+; saved earlier still has L2 = Run and then the hotkey stands down: press RESET
+; GAMEPAD on OPTIONS > INPUT once to pick up the new layout. A button a game input already
+; uses is not accepted. Rebind them on OPTIONS > INPUT, GAMEPAD column.
+Crt=default
+Fps=default
+QuickSave=default
+QuickLoad=default
+SlotPrev=default
+SlotNext=default
+Reset=default
+QuickKnife=default
+
 [Debug]
-; Master switch for the port-added debug features: F1 debug menu, F6
-; texture viewer, F8 collision overlay. 0 = off, 1 = on.
+; Master switch for the port-added debug features: F1 debug menu, F11
+; texture viewer, F12 collision overlay. 0 = off, 1 = on.
 EnableDebug=0

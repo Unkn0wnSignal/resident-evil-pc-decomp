@@ -39,6 +39,19 @@ void ConfigFile_Save(void);
 // included.
 void ConfigFile_SaveGameSettings(int gameMode, int regionJpn);
 
+// Write only what the F2 / F3 hotkeys and the in-game menu can change - the QoL /
+// PS1-look / hotkey settings ([QoL], [Video], [Hotkeys], [PadHotkeys]) and the
+// three [Game] switches on the in-game GAME page (Ps1EndingCredits,
+// Ps1FmvSubtitles, SkipUnskippableFmv) - without touching the mode, region, HD
+// mode, battle game, Western difficulty or gamepad layout. Preserves everything
+// else in the file.
+void ConfigFile_SaveQol(void);
+
+// "F2", "Q", "ENTER" <-> Win32 virtual-key code, for [Hotkeys] and the menu.
+// ParseKey returns 0 for text it does not understand and -1 for NONE.
+int  ConfigFile_ParseKey(const char* text);
+const char* ConfigFile_KeyName(int vk, char* buf, size_t size);
+
 // The [Textures] HdTextures value ConfigFile_SaveGameSettings() writes. Like
 // Mode and Region it only takes effect on the next start, so the running
 // setting (HdTextures_ReplaceEnabled) is not touched. Until this is called the

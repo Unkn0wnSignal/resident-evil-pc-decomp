@@ -333,20 +333,20 @@ void texture_viewer_state(void)
 }
 
 // ============================================================================
-// texture_viewer_overlay — per-frame in-game texture inspector (F6, debug only)
+// texture_viewer_overlay — per-frame in-game texture inspector (F11, debug only)
 //
 // Rendered as an overlay on top of the normal frame: the game loop calls this
 // once per frame while g_debugTextureViewerOpen is set; it draws the loaded
 // texture-page list and a preview through the pending-sprite queue, which
 // FrameRateGovernor flushes with the rest of the frame. Unlike the boot-time
 // texture_viewer_state this returns to the caller each frame — gameplay
-// resumes as soon as F6/ESC closes it (no task chain).
+// resumes as soon as F11/ESC closes it (no task chain).
 //
 // Controls (GetAsyncKeyState, edge-detected like texture_viewer_state):
 //   Arrows        : navigate the page list
 //   A+Arrows      : move the preview offset
 //   R             : reset the preview offset
-//   F6 / ESC      : close and return to gameplay
+//   F11 / ESC     : close and return to gameplay
 //
 // Returns 1 while the overlay should stay open, 0 when it closed. While open
 // the game's own pad state is zeroed so the player does not move underneath.
@@ -395,7 +395,7 @@ int texture_viewer_overlay(void)
     g_window_rect.y = -g_ScreenOffsetY;
     draw_rect(&g_window_rect, 100, 1);
 
-    sprintf(PRINT_TEXT_BUFFER, "TEXTURE VIEWER [%d]  F6/ESC:exit", foundCount);
+    sprintf(PRINT_TEXT_BUFFER, "TEXTURE VIEWER [%d]  F11/ESC:exit", foundCount);
     PrintText8x14(2, 2, 0x8F, 0);
 
     if (foundCount == 0) {
@@ -450,7 +450,7 @@ int texture_viewer_overlay(void)
     if (plat_key_state(VK_UP)     & 0x8000) keys |= 0x004;
     if (plat_key_state(VK_DOWN)   & 0x8000) keys |= 0x008;
     if (plat_key_state('R')       & 0x8000) keys |= 0x010;
-    if (plat_key_state(VK_F6)     & 0x8000) keys |= 0x020;
+    if (plat_key_state(VK_F11)    & 0x8000) keys |= 0x020;
     if (plat_key_state(VK_ESCAPE) & 0x8000) keys |= 0x040;
 
     int newKeys = keys & ~prevKeys;
@@ -471,7 +471,7 @@ int texture_viewer_overlay(void)
 
     if (newKeys & 0x010) { texOffsetX = 0.0f; texOffsetY = 0.0f; }
 
-    if (newKeys & (0x020 | 0x040)) {   // F6 or ESC: close
+    if (newKeys & (0x020 | 0x040)) {   // F11 or ESC: close
         initialized = 0;
         return 0;
     }

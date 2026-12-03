@@ -493,6 +493,33 @@ extern bool          g_bSkipUnskippableFmv;    // [Game] SkipUnskippableFmv
 extern bool          g_bQolSkipIntros;          // [QoL] SkipIntros          - no Capcom logo / opening movie / PRESS ANY BUTTON at boot
 extern bool          g_bQolAutoSkipDoors;      // [QoL] AutoSkipDoors      - door animations skip themselves
 extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F7 loads the quick slot
+// Keyboard hotkeys, [Hotkeys] in config.ini, rebindable on OPTIONS > INPUT.
+enum { HK_CRT = 0, HK_FPS, HK_QSAVE, HK_QLOAD, HK_QSLOT_PREV, HK_QSLOT_NEXT, HK_RESET, HK_QKNIFE, HK_COUNT };
+extern unsigned char g_QolHotkeys[HK_COUNT];      // Win32 virtual-key codes (0 = none)
+// A key code no keyboard sends: the pad RESET hotkey injects it, and OnKeyDown treats it
+// as the reset key whatever the keyboard binding is (even NONE).
+#define QOL_VK_PAD_RESET   0xFF
+#define QOL_PADHK_NONE     (-1)
+#define QOL_PADHK_DEFAULT  (-2)
+extern short         g_QolPadHotkeys[HK_COUNT];    // pad mask bit, QOL_PADHK_NONE or QOL_PADHK_DEFAULT
+extern bool          g_bQolSkipDialogue;           // [QoL] SkipDialogue - Action / Cancel finishes the text, then skips timed text
+extern bool          g_bQolQuickKnife;             // [QoL] QuickKnife - the QUICK KNIFE hotkey slashes with the knife, then puts the weapon back
+extern int           g_iQolQkRequest;              // frames a quick-knife press stays valid while the player cannot act yet
+int  QuickKnife_Active(void);                      // PlayerAnimations.cpp - 1 from the knife swap until the weapon is back (no quick save meanwhile)
+int  QolPadL2Bit(void);                            // InputSystem.cpp - the pad bit of L2 (LT) for the connected pad type
+int  QolPadL3Bit(void);                            // InputSystem.cpp - the pad bit of L3 / R3 for the connected pad type
+int  QolPadR3Bit(void);
+int  QolPadHotkeyBit(int hotkey);                  // the bit a hotkey is on right now (default resolved), -1 = none
+extern bool          g_bQolRunInBackground;        // [QoL] RunInBackground - keep running while the window is not focused
+extern bool          g_bQolShowFps;                // [QoL] ShowFps         - frame rate counter (hotkey HK_FPS)
+extern int           g_iPostLive;                  // [Video] LivePostFx    - build the post chain even with both effects off, so CRT / PS1 look toggle live
+extern int           g_iPostDownStart, g_iPostCrtStart;   // the PS1 look as the run started
+extern int           g_iPostScaleBuilt;            // InternalScale the chain was built with (a change needs a restart)
+extern BOOL          g_bPostChainActive;           // set by the renderer: the post chain was built, so CRT / downsample toggle live
+int  Options_IsCapturing(void);                   // GameOptions.cpp - 1 while OPTIONS > INPUT waits for a key or button
+void QolHotkeys_Update(void);                      // DebugSaveLoad.cpp - every frame: CRT and FPS hotkeys
+void QolOverlay_Draw(void);                        // DebugSaveLoad.cpp - every frame: toast message and FPS counter
+void Qol_Toast(const char* fmt, ...);              // a short message at the top left for about two seconds
 extern bool          g_bQolQuickTurn;          // [QoL] QuickTurn          - Down + Run turns 180 degrees (config only, no menu row)
 extern bool          g_bQolUnlockAllCostumes;  // [QoL] UnlockAllCostumes  - every outfit selectable from the start
 

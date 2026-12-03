@@ -537,6 +537,18 @@ BOOL CreateGameWindow(int nCmdShow)
     if (g_hWnd == NULL) {
         return FALSE;
     }
+
+    // Port-added: the title bar / taskbar (small) and Alt+Tab (big) icons, each
+    // loaded at its own size from the executable's icon (res/Game.rc), instead
+    // of the class icon scaled to fit.
+    {
+        HICON iconBig = (HICON)LoadImageA(g_hInstance, MAKEINTRESOURCEA(103), IMAGE_ICON,
+                                      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+        HICON iconSmall = (HICON)LoadImageA(g_hInstance, MAKEINTRESOURCEA(103), IMAGE_ICON,
+                                        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+        if (iconBig != NULL)   SendMessageA(g_hWnd, WM_SETICON, ICON_BIG, (LPARAM)iconBig);
+        if (iconSmall != NULL) SendMessageA(g_hWnd, WM_SETICON, ICON_SMALL, (LPARAM)iconSmall);
+    }
     
     ShowWindow(g_hWnd, nCmdShow);
     
@@ -590,6 +602,17 @@ void plat_request_quit(void)
 {
     if (g_hWnd == NULL) return;
     PostMessageA(g_hWnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+}
+
+int plat_keyboard_reset_is_polled(void)
+{
+    return 0;       // OnKeyDown (window_proc.cpp) handles the key
+}
+
+void plat_inject_key_down(int vk)
+{
+    if (g_hWnd == NULL || vk <= 0) return;
+    PostMessageA(g_hWnd, WM_KEYDOWN, (WPARAM)vk, 0);
 }
 
 static void RelaunchIfRequested(void)
@@ -793,7 +816,8 @@ int RunMessageLoop(void)
         // Losing focus therefore stops main_loop() being called at all - that is
         // the pause. The port previously ORed the two flags together with an
         // always-TRUE g_bWindowActive, so it never paused.
-        if (!g_bQuitFlag && g_bWindowFocused) {
+        // [QoL] RunInBackground: keep stepping the game while the window is not focused.
+        if (!g_bQuitFlag && (g_bWindowFocused || g_bQolRunInBackground)) {
             if (g_hWnd != NULL || g_bWindowActive) {
                 DWORD currentTime = timeGetTime();
                 

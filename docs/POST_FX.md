@@ -22,6 +22,16 @@ reproduces the emulators' "box downsampling" and an optional CRT look:
 With `Downsample=0` and `CRT=1` the CRT pass reads the full-size target.
 With both off nothing changes and no offscreen target is created.
 
+Live switching: the offscreen chain is built at start-up when `Downsample` or
+`CRT` is on (or `[Video] LivePostFx=1`, which builds it with both off). Once it
+exists, PS1 DOWNSCALE, CRT FILTER and the three strengths are read every frame, so
+the menu rows and the F2 hotkey take effect immediately, in the game too. Only
+two things need a restart: turning an effect on when there is no chain yet, and
+changing INTERNAL SCALE. With the chain built and both effects off, the frame is
+still drawn at INTERNAL SCALE and shown with the sharp-bilinear upscale, which is
+softer than the unprocessed path; leave `LivePostFx` off unless you want to switch
+effects on mid-session.
+
 Notes: HD backgrounds are reduced to 320x240 by the downsample, by design. The
 window's own resolution only sets the output size. A screenshot/capture reads
 the offscreen target (before the downsample and CRT passes).

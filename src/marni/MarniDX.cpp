@@ -23,6 +23,8 @@
 
 // config.ini [Video] (Globals.cpp) - port-added post-processing, docs/POST_FX.md.
 extern int g_iPostDownsample, g_iPostScale, g_iPostCrt;
+extern int g_iPostLive, g_iPostScaleBuilt;
+extern BOOL g_bPostChainActive;
 extern int g_iCrtScanlines, g_iCrtMask, g_iCrtCurvature;
 
 // config.ini [Display] VSync (Globals.cpp). Declared locally rather than
@@ -626,7 +628,11 @@ static bool BuildPost(MarniDX::Impl* p)
 {
     p->downsample = g_iPostDownsample != 0;
     p->crt        = g_iPostCrt != 0;
-    if (!p->downsample && !p->crt) return false;
+    // [Video] LivePostFx=1 builds the chain even with both effects off, so the
+    // CRT and the downsample can be switched on later without a restart. The
+    // chain always carries the 320x240 target and the box shader (when the
+    // scale is above 1), and RunPost reads the two switches every frame.
+    if (!p->downsample && !p->crt && g_iPostLive == 0) return false;
     if (!p->device) return false;
 
     p->scale   = g_iPostScale < 1 ? 1 : (g_iPostScale > 8 ? 8 : g_iPostScale);
@@ -661,7 +667,7 @@ static bool BuildPost(MarniDX::Impl* p)
         ok = SUCCEEDED(d->CreateTexture2D(&dd, nullptr, &depthTex))
           && SUCCEEDED(d->CreateDepthStencilView(depthTex, nullptr, &depthDsv));
     }
-    if (ok && p->downsample && p->scale > 1) {
+    if (ok && p->scale > 1) {
         D3D11_TEXTURE2D_DESC nd = td;
         nd.Width = 320; nd.Height = 240;
         ok = SUCCEEDED(d->CreateTexture2D(&nd, nullptr, &p->nativeTex))
@@ -672,7 +678,7 @@ static bool BuildPost(MarniDX::Impl* p)
         ID3DBlob* vs = nullptr; ID3DBlob* box = nullptr; ID3DBlob* fin = nullptr;
         ok = PostCompile(g_PostVS_Source, "PostVS", "vs_4_0", &vs)
           && PostCompile(g_FinalPS_Source, "FinalPS", "ps_4_0", &fin)
-          && (!(p->downsample && p->scale > 1)
+          && (!(p->scale > 1)
               || PostCompile(g_BoxPS_Source, "BoxPS", "ps_4_0", &box));
         if (ok) ok = SUCCEEDED(d->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, &p->postVS))
                   && SUCCEEDED(d->CreatePixelShader(fin->GetBufferPointer(), fin->GetBufferSize(), nullptr, &p->finalPS))
@@ -703,6 +709,8 @@ static bool BuildPost(MarniDX::Impl* p)
     p->depthStencil     = depthTex;
     p->depthStencilView = depthDsv;
     p->post = TRUE;
+    g_bPostChainActive = TRUE;
+    g_iPostScaleBuilt = p->scale;
     return true;
 }
 
@@ -727,7 +735,7 @@ static void RunPost(MarniDX::Impl* p)
 
     PostConstants k = {};
     k.c[0] = p->scale;
-    if (p->downsample && p->scale > 1 && p->nativeRtv && p->boxPS) {
+    if (g_iPostDownsample != 0 && p->scale > 1 && p->nativeRtv && p->boxPS) {
         c->OMSetRenderTargets(1, &p->nativeRtv, nullptr);
         D3D11_VIEWPORT vp = { 0.0f, 0.0f, 320.0f, 240.0f, 0.0f, 1.0f };
         c->RSSetViewports(1, &vp);
@@ -759,7 +767,7 @@ static void RunPost(MarniDX::Impl* p)
     k.b[0] = (float)g_iCrtScanlines  / 100.0f;
     k.b[1] = (float)g_iCrtMask       / 100.0f;
     k.b[2] = (float)g_iCrtCurvature  / 100.0f;
-    k.b[3] = p->crt ? 1.0f : 0.0f;
+    k.b[3] = (g_iPostCrt != 0) ? 1.0f : 0.0f;       // live: F2 / the options menu
     D3D11_MAPPED_SUBRESOURCE m = {};
     if (SUCCEEDED(c->Map(p->postCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, &k, sizeof(k));
