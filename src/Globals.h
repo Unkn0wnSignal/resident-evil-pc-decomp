@@ -516,6 +516,13 @@ extern int           g_iPostLive;                  // [Video] LivePostFx    - bu
 extern int           g_iPostDownStart, g_iPostCrtStart;   // the PS1 look as the run started
 extern int           g_iPostScaleBuilt;            // InternalScale the chain was built with (a change needs a restart)
 extern BOOL          g_bPostChainActive;           // set by the renderer: the post chain was built, so CRT / downsample toggle live
+void QolCheats_FrameStart(void);                 // DebugSaveLoad.cpp - GameLoop, start of a gameplay frame
+void QolCheats_AfterEntities(void);              // DebugSaveLoad.cpp - GameLoop, after update_entities()
+void QolCheats_FullHealth(void);                 // DebugSaveLoad.cpp - EXTRAS > FULL HEALTH
+extern bool          g_bCheatsUnlocked;        // [QoL] Cheats - OPTIONS > EXTRAS shows its cheat rows (saved)
+extern bool          g_bCheatInvincible;       // EXTRAS: damage does nothing (this session only, never saved)
+extern bool          g_bCheatInfAmmo;          // EXTRAS: the weapon in hand stays loaded (this session only)
+extern int           g_qolRoomSelectRequest;   // EXTRAS > ROOM SELECT: open the debug menu on ROOM CHANGE
 int  Options_IsCapturing(void);                   // GameOptions.cpp - 1 while OPTIONS > INPUT waits for a key or button
 void QolHotkeys_Update(void);                      // DebugSaveLoad.cpp - every frame: CRT and FPS hotkeys
 void QolOverlay_Draw(void);                        // DebugSaveLoad.cpp - every frame: toast message and FPS counter

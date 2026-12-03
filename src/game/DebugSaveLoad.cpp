@@ -246,6 +246,32 @@ int DebugQuick_LoadSlot(int slot)
 // in the file, so a quick load re-enters the saved room like any load: enemies
 // restart from the room's initial state, at the position and facing you saved.
 
+// --- cheats (OPTIONS > EXTRAS; docs/QOL.md) ----------------------------------
+// Invincible: damage is taken back. update_entities() is where enemies, traps and
+// room scripts hurt the player, and update_player_anim() right after it is what
+// starts the death animation when health < 0, so the health seen at the start of the
+// frame is put back between the two. Scripted instant kills that set the death
+// animation themselves are not covered.
+static short s_cheatHealthPre = 0;
+
+void QolCheats_FrameStart(void)
+{
+    s_cheatHealthPre = (short)g_playerEntity.health;
+}
+
+void QolCheats_AfterEntities(void)
+{
+    if (!g_bCheatsUnlocked || !g_bCheatInvincible) return;
+    if (s_cheatHealthPre > 0 && (short)g_playerEntity.health < s_cheatHealthPre) {
+        g_playerEntity.health = s_cheatHealthPre;
+    }
+}
+
+void QolCheats_FullHealth(void)
+{
+    g_playerEntity.health = g_playerEntity.maxHealth;
+}
+
 // --- toast ------------------------------------------------------------------
 static char  s_toastText[64] = "";
 static DWORD s_toastUntilMs = 0;
