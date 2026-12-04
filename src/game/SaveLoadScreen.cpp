@@ -59,9 +59,12 @@ typedef enum {
 } MenuState;
 
 // Save file constants (the file is 0xA82 = 2690 bytes)
-// Port: 16 slots (the original has 8), shown through a window of
-// SAVE_VISIBLE_ROWS rows that scrolls; the exit entry is the 17th.
-#define SAVE_SLOT_COUNT      16
+// Port: SAVE_SLOT_TOTAL (99) slots (the original has 8), shown through a window
+// of SAVE_VISIBLE_ROWS rows that scrolls (LEFT / RIGHT jump a page); the exit
+// entry follows the last slot. 99 is the ceiling: the "NN/NN" counter is two
+// digits and savedat100.dat .. savedat109.dat belong to the quick saves.
+#define SAVE_SLOT_COUNT      SAVE_SLOT_TOTAL   // 99, Globals.h
+#define SAVE_PAGE_ROWS       (SAVE_VISIBLE_ROWS - 1)   // LEFT / RIGHT jump by this many slots
 #define SAVE_VISIBLE_ROWS    9       // 8 slots + the room the original gave the exit row
 #define SAVE_FILE_SIZE       0xA86   // 0xA82 of the original layout + the port's timestamp
 // The original's 0x800 "block" is one contiguous region (0xbe9620..0xbe9e20)
@@ -920,10 +923,10 @@ static void RestoreSaveBlock(const char* fileBuffer, int fileSize)
 // ============================================================================
 void LoadSaveGameState(int mode, int flags, int useInkRibbon, int sfxBank, int cutsceneReset)
 {
-    // Save slot info table (16 file slots + 1 exit option)
+    // Save slot info table (SAVE_SLOT_COUNT file slots + 1 exit option)
     SaveSlotInfo save_slots[SAVE_SLOT_COUNT + 1];
     MenuState state = STATE_INIT;
-    int selected_slot = 0;              // current cursor position (0..15 = slots, 16 = exit)
+    int selected_slot = 0;              // current cursor position (0..SAVE_SLOT_COUNT-1 = slots, SAVE_SLOT_COUNT = exit)
     int scroll_top = 0;                 // first entry shown in the window
     int confirm_choice = 0;             // 0 = YES, 1 = NO (confirmation dialog)
     int blink_timer = 5;
@@ -1025,6 +1028,25 @@ void LoadSaveGameState(int mode, int flags, int useInkRibbon, int sfxBank, int c
                 blink_timer = 5;
                 input_delay = 6;
                 if (++selected_slot > SAVE_SLOT_COUNT) selected_slot = 0;
+                if (selected_slot < scroll_top) scroll_top = selected_slot;
+                if (selected_slot > scroll_top + SAVE_VISIBLE_ROWS - 1) scroll_top = selected_slot - (SAVE_VISIBLE_ROWS - 1);
+                state = STATE_INPUT_DELAY;
+                play_sfx(sfxBank, 30);
+            }
+
+            // Port-only: LEFT / RIGHT jump a page (8 slots) at a time, which 99 slots
+            // need. No wrap: it stops at the first slot and at the exit entry.
+            if ((g_RawPadHeld & 0x8000) != 0 || (g_RawPadHeld & 0x2000) != 0) {
+                blink_state = 0;
+                blink_timer = 5;
+                input_delay = 6;
+                if ((g_RawPadHeld & 0x8000) != 0) {
+                    selected_slot -= SAVE_PAGE_ROWS;
+                    if (selected_slot < 0) selected_slot = 0;
+                } else {
+                    selected_slot += SAVE_PAGE_ROWS;
+                    if (selected_slot > SAVE_SLOT_COUNT) selected_slot = SAVE_SLOT_COUNT;
+                }
                 if (selected_slot < scroll_top) scroll_top = selected_slot;
                 if (selected_slot > scroll_top + SAVE_VISIBLE_ROWS - 1) scroll_top = selected_slot - (SAVE_VISIBLE_ROWS - 1);
                 state = STATE_INPUT_DELAY;

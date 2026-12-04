@@ -339,8 +339,8 @@ static int HotkeyDown(int which)
 // Called once per main_loop: the hotkeys that work on every screen.
 void QolHotkeys_Update(void)
 {
-    static int prevCrt = 0, prevFps = 0, prevReset = 0, prevResetKey = 0, prevKnife = 0;
-    if (!g_bWindowFocused) { prevCrt = prevFps = prevReset = prevResetKey = prevKnife = 1; return; }   // no edge on regaining focus
+    static int prevCrt = 0, prevFps = 0, prevReset = 0, prevResetKey = 0, prevKnife = 0, prevFull = 0, prevOpts = 0;
+    if (!g_bWindowFocused) { prevCrt = prevFps = prevReset = prevResetKey = prevKnife = prevFull = prevOpts = 1; g_bQolKnifeHeld = false; return; }   // no edge on regaining focus
     const int capturing = Options_IsCapturing();     // a key is being bound: nothing may act on it
 
     // RESET on the pad: the keyboard key is handled by the window itself
@@ -363,12 +363,32 @@ void QolHotkeys_Update(void)
     // QUICK KNIFE: a press leaves a request that stays valid for a few frames; the
     // player code takes it the first frame it can act (PlayerAnimations.cpp).
     const int knife = HotkeyDown(HK_QKNIFE);
+    g_bQolKnifeHeld = (knife != 0) && g_bQolQuickKnife && !capturing;   // held = stance on; released = weapon back
     if (knife && !prevKnife && g_bQolQuickKnife && !capturing) {
         g_iQolQkRequest = 8;
     } else if (g_iQolQkRequest > 0) {
         g_iQolQkRequest--;
     }
     prevKnife = knife;
+
+    // FULLSCREEN: the same switch OPTIONS > DISPLAY > WINDOW MODE sets, applied at once.
+    const int full = HotkeyDown(HK_FULLSCREEN);
+    if (full && !prevFull && !capturing) {
+        g_bFullScreen = !g_bFullScreen;
+        plat_display_request_apply();
+        Qol_Toast("FULLSCREEN %s", g_bFullScreen ? "ON" : "OFF");
+    }
+    prevFull = full;
+
+    // OPEN OPTIONS: a press leaves a short-lived request; GameLoop opens the in-game
+    // options menu the first frame the player could open any menu (like the Select chord).
+    const int opts = HotkeyDown(HK_OPTIONS);
+    if (opts && !prevOpts && !capturing) {
+        g_qolOptionsRequest = 8;
+    } else if (g_qolOptionsRequest > 0) {
+        g_qolOptionsRequest--;
+    }
+    prevOpts = opts;
 
     const int crt = HotkeyDown(HK_CRT);
     const int fps = HotkeyDown(HK_FPS);

@@ -5,6 +5,8 @@
 #include "dc/Items.h"    // lockpick item id the DC moved to 0x0D
 #include <cstring>
 
+extern void play_sound_and_voice_effect(int type, int id);   // SoundSystem.cpp
+
 // Forward declaration
 void run_command_functions(unsigned short* scd_opcodes);
 
@@ -652,6 +654,19 @@ event_dispatch:
                     // MSF_VOICE_PLAYING, the flag cmd_voice_play (0x1E) raises and
                     // UpdateMusicWaitState / play_sound_and_voice_effect type 2
                     // clear.
+                    // [QoL] SkipDialogue: a cutscene's dialogue is mostly voice
+                    // lines with no text box (cmd_voice_play raises
+                    // MSF_VOICE_PLAYING and this wait blocks on it), which the
+                    // message skip in Rendering.cpp never sees. A fresh press of
+                    // Action or Cancel ends the line the way the voice finishing
+                    // would: play_sound_and_voice_effect type 2 stops it, resets
+                    // the mixer and clears MSF_VOICE_PLAYING, so the script moves
+                    // on to its next line. Never a held button.
+                    if (g_bQolSkipDialogue &&
+                        ((g_main_state_flags & MSF_VOICE_PLAYING) != 0) &&
+                        ((g_PlayerDpadPressed & 0xC000) != 0)) {
+                        play_sound_and_voice_effect(2, 0);
+                    }
                     if (((g_main_state_flags & MSF_VOICE_PLAYING) == 0) &&
                         ((g_menu_choice_id & 0x80) == 0)) {
                         g_pScdEventCurrent->scriptPtr++;

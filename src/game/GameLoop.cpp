@@ -283,9 +283,11 @@ LAB_00480d7c:
                      ((g_main_state_flags & MSF_MENU_ACTIVE) == 0)))
                 {
                     // Check START+bit8 combo (Option Mode)
-                    if ((((g_button_pressed_id >> 8) & 0xFF) & 9) == 9 &&
+                    // [QoL] the OPEN OPTIONS hotkey (F1 by default) does the same as the chord.
+                    if (((((g_button_pressed_id >> 8) & 0xFF) & 9) == 9 || g_qolOptionsRequest > 0) &&
                         ((g_main_state_flags & MSF_MENU_PENDING) == 0))
                     {
+                        g_qolOptionsRequest = 0;
                         // Enable Option Mode menu
                         g_main_state_flags |= MSF_OPTIONS_REQUEST;
                     }

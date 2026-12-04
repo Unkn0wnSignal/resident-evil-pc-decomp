@@ -184,17 +184,28 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                     g_bShowCollisionDebug = g_bShowCollisionDebug ? FALSE : TRUE;
                 }
             }
-            // Not in the original: debug helpers. F11 requests the texture
+            // Not in the original: debug helpers. F3 requests the texture
             // viewer overlay. Also KEYUP (single-fire, no autorepeat); the
             // game loop consumes the flags. Only while debug features are
             // enabled.
-            else if (wParam == VK_F11) {
+            else if (wParam == VK_F3) {
                 if (g_debugFeaturesEnabled) {
                     g_debugTextureViewerFlag = 1;
                 }
             }
             break;
         
+        // --- F10 ---
+        // Windows sends F10 as a system key and, left to DefWindowProc, enters the
+        // window-menu mode (the game stalls until the next key). F10 is a hotkey here
+        // (FPS counter by default; polled with GetAsyncKeyState), so swallow it.
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+            if (wParam == VK_F10) {
+                return 0;
+            }
+            break;
+
         // --- WM_SYSCOMMAND ---
         case WM_SYSCOMMAND:
             // 0x00441300: Handle restore for software mode

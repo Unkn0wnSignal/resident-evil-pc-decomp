@@ -99,6 +99,13 @@ const OwnedKey kGameKeys[] = {
     { "QoL",    "QuickKnife" },         // 39: the switch
     { "QoL",    "SkipDialogue" },       // 40: appended last, after QuickKnife (the other agent first used 37)
     { "QoL",    "Cheats" },             // 41: only whether EXTRAS shows the cheat rows; the cheats themselves are never saved
+    { "Hotkeys",    "Fullscreen" },     // 42: FULLSCREEN hotkey, keyboard
+    { "Hotkeys",    "OptionsMenu" },    // 43: OPEN OPTIONS hotkey, keyboard
+    { "PadHotkeys", "Fullscreen" },     // 44: ... gamepad
+    { "PadHotkeys", "OptionsMenu" },    // 45
+    { "Input",  "PadStyle" },           // 46: auto / xbox / playstation / nintendo - only the NAMES of the pad buttons
+    { "", "" },                         // 47: free (an empty entry is skipped when saving, so 48 keeps its index)
+    { "Video",  "FmvAspect" },          // 48: 0 = FMV in 4:3 (original), 1 = stretched to the display (the other agent's)
 };
 // The first QoL key in the table: ConfigFile_SaveQol writes from here on.
 const int kFirstQolKey = 8;
@@ -110,12 +117,13 @@ const int kFirstInGameGameKey = 2;
 const int kLastInGameGameKey  = 4;
 const char* const kHotkeyKeyNames[HK_COUNT] = {
     "Crt", "Fps", "QuickSave", "QuickLoad", "SlotPrev", "SlotNext", "Reset", "QuickKnife",
+    "Fullscreen", "OptionsMenu",
 };
 // Where a hotkey sits in kGameKeys / the game[] array. The first seven were laid
 // out as 22+h and 29+h; QUICK KNIFE, added later, is appended at the end so that
 // no index above moves.
-inline int HotkeyKeyIndex(int h) { return h < 7 ? 22 + h : 37; }
-inline int HotkeyPadIndex(int h) { return h < 7 ? 29 + h : 38; }
+inline int HotkeyKeyIndex(int h) { return h < 7 ? 22 + h : h == 7 ? 37 : 42 + (h - 8); }   // Fullscreen 42, OptionsMenu 43
+inline int HotkeyPadIndex(int h) { return h < 7 ? 29 + h : h == 7 ? 38 : 44 + (h - 8); }   // Fullscreen 44, OptionsMenu 45
 
 // -1 = not chosen in the menu: write what is running.
 int s_hdTexturesPending = -1;
@@ -535,15 +543,17 @@ void ConfigFile_EnsureExists(void)
         "\n"
         "[Hotkeys]\n"
         "; Keyboard hotkeys (F1-F12, a letter or a digit). Rebind them on\n"
-        "; OPTIONS > INPUT. F1 is the debug menu, F10 opens the window menu.\n"
+        "; OPTIONS > INPUT. F4 is the debug menu (debug only).\n"
         "Crt=F2\n"
-        "Fps=F3\n"
+        "Fps=F10\n"
         "QuickSave=F5\n"
         "QuickLoad=F9\n"
-        "SlotPrev=F6\n"
-        "SlotNext=F7\n"
+        "SlotPrev=F7\n"
+        "SlotNext=F6\n"
         "Reset=F8\n"
         "QuickKnife=NONE\n"
+        "Fullscreen=F11\n"
+        "OptionsMenu=F1\n"
         "; Any of them can be NONE.\n"
         "\n"
         "[PadHotkeys]\n"
@@ -558,9 +568,11 @@ void ConfigFile_EnsureExists(void)
         "SlotNext=default\n"
         "Reset=default\n"
         "QuickKnife=default\n"
+        "Fullscreen=default\n"
+        "OptionsMenu=default\n"
         "\n"
         "[Debug]\n"
-        "; Master switch for the port-added debug features: F1 debug menu, F11\n"
+        "; Master switch for the port-added debug features: F4 debug menu, F3\n"
         "; texture viewer, F12 collision overlay. 0 = off, 1 = on.\n"
         "EnableDebug=%d\n"
         "\n"
@@ -730,9 +742,20 @@ BOOL ConfigFile_Load(void)
     g_bQolQuickKnife        = ReadInt(path, "QoL", "QuickKnife",        0) != 0;
     g_bQolSkipDialogue      = ReadInt(path, "QoL", "SkipDialogue",      0) != 0;
     g_bCheatsUnlocked       = ReadInt(path, "QoL", "Cheats",            0) != 0;
+    {
+        char style[16] = "";
+        g_iPadStyle = 0;
+        if (ReadValue(path, "Input", "PadStyle", style, sizeof(style))) {
+            const char* t = Trim(style);
+            if (_stricmp(t, "xbox") == 0)                                   g_iPadStyle = 1;
+            else if (_stricmp(t, "playstation") == 0 || _stricmp(t, "ps") == 0) g_iPadStyle = 2;
+            else if (_stricmp(t, "nintendo") == 0)                          g_iPadStyle = 3;
+        }
+    }
     g_bQolRunInBackground   = ReadInt(path, "QoL", "RunInBackground",   0) != 0;
     g_bQolShowFps           = ReadInt(path, "QoL", "ShowFps",           0) != 0;
     g_iPostLive             = ReadInt(path, "Video", "LivePostFx",      0);
+    g_iFmvAspect            = ReadInt(path, "Video", "FmvAspect",       0) ? 1 : 0;
     for (int h = 0; h < HK_COUNT; ++h) {
         char text[24] = "";
         if (ReadValue(path, "Hotkeys", kHotkeyKeyNames[h], text, sizeof(text))) {
@@ -861,10 +884,18 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn, int firstGa
         snprintf(game[39], sizeof(game[39]), "%d", g_bQolQuickKnife ? 1 : 0);
         snprintf(game[40], sizeof(game[40]), "%d", g_bQolSkipDialogue ? 1 : 0);
         snprintf(game[41], sizeof(game[41]), "%d", g_bCheatsUnlocked ? 1 : 0);
+        {
+            static const char* const kStyle[4] = { "auto", "xbox", "playstation", "nintendo" };
+            snprintf(game[46], sizeof(game[46]), "%s", kStyle[(g_iPadStyle >= 0 && g_iPadStyle < 4) ? g_iPadStyle : 0]);
+        }
+        snprintf(game[48], sizeof(game[48]), "%d", g_iFmvAspect ? 1 : 0);
         for (int i = 0; i < kGameKeyCount; ++i) {
             if (i < firstGameKey &&
                 !(i >= kFirstInGameGameKey && i <= kLastInGameGameKey)) {
                 continue;       // QoL-only save: skip the keys the in-game menu cannot change
+            }
+            if (kGameKeys[i].key[0] == '\0') {
+                continue;       // a reserved index, nothing to save
             }
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }

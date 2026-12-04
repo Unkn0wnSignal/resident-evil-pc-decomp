@@ -284,7 +284,7 @@ static int DebugMenu_SampleKeys(void)
     if (plat_key_state(VK_RETURN) & 0x8000) keys |= DBGKEY_CONFIRM;
     if (plat_key_state(VK_SPACE)  & 0x8000) keys |= DBGKEY_CONFIRM;
     if (plat_key_state(VK_ESCAPE) & 0x8000) keys |= DBGKEY_ESC;
-    if (plat_key_state(VK_F1)     & 0x8000) keys |= DBGKEY_F1;
+    if (plat_key_state(VK_F4)     & 0x8000) keys |= DBGKEY_F1;   // F4 now (F1 is OPEN OPTIONS)
 
     DWORD pad = g_RawPadHeld;
     if (pad & DBGPAD_LEFT)   keys |= DBGKEY_LEFT;
@@ -1532,7 +1532,7 @@ int debug_menu_overlay(void)
     // is one toggle, whether the menu is open or closed. The pad combo is read
     // from the raw hardware mask, not g_RawPadHeld - see DBGPAD_TOGGLE.
     int padToggle = ((DWORD)read_sidewinder_pad() & DBGPAD_TOGGLE) == DBGPAD_TOGGLE;
-    int f1 = ((plat_key_state(VK_F1) & 0x8000) != 0 || padToggle) ? 1 : 0;
+    int f1 = ((plat_key_state(VK_F4) & 0x8000) != 0 || padToggle) ? 1 : 0;
     int f1Edge = f1 && !s_dbgPrevF1;
     s_dbgPrevF1 = f1;
 

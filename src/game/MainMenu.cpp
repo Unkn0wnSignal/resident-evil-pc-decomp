@@ -234,6 +234,7 @@ static void draw_itembox_menu(void);              // 0x004947c0
 static void loadMenuAssets(void);                 // 0x00494730
 static void display_item_qty(unsigned char itemId, unsigned char qty, int depth); // 0x004645b0
 static int  menu_item_use_item(void);             // 0x00401070
+static int  menu_item_discard(void);              // port-only: DISCARD
 static int  menu_item_view_model(void);           // 0x004013a0
 static int  menu_item_move_item(void);            // 0x00401470
 static void menu_item_toggle_equip(void);         // 0x00401050
@@ -273,10 +274,11 @@ static void (*const g_MenuTabActions[4])(void) = {
 };
 
 // Item action submenu table (0x004ba1f0), indexed by submenu option
-static int (*const g_ItemActionFunctions[3])(void) = {
+static int (*const g_ItemActionFunctions[4])(void) = {
     menu_item_use_item,     // option 0: use / equip
     menu_item_view_model,   // option 1: view item model
-    menu_item_move_item     // option 2: move / combine
+    menu_item_move_item,    // option 2: move / combine
+    menu_item_discard       // option 3 (port-only): DISCARD, herbs / ink ribbons / ammo
 };
 
 // Item use dispatch (0x004b1090), indexed by item use category
@@ -1910,6 +1912,69 @@ void FUN_00454fd0(int itemId, int mode, short x, short y)
 
 // (0x00420bb0) - Item action submenu: use/view/move options, animation and
 // item name box display
+// ============================================================================
+// DISCARD (port-only) - a fourth item action, for herbs, ink ribbons and ammo.
+//
+// The original action box has three rows, each its own texture with the label
+// baked in (USE / EQUIP, CHECK, COMBINE), so the extra row has no art: it is
+// printed under the box with the 8x8 font, and the confirmation is a line at the
+// item-name position. Only ammunition (0x0B-0x12), ink ribbons and the herbs
+// (0x43-0x4B: the three colours and every mix) can be discarded - no weapons,
+// keys, sprays or anything else. Discarding removes the whole stack.
+// ============================================================================
+static int menu_item_discardable(unsigned char itemId)
+{
+    if (itemId >= ITEM_CLIP && itemId <= ITEM_FLAME_ROUNDS) return 1;          // ammunition
+    if (itemId == ITEM_INK_RIBBONS) return 1;
+    if (itemId >= ITEM_RED_HERB && itemId <= ITEM_MIX_2GREEN_BLUE) return 1;   // herbs and mixes
+    return 0;
+}
+
+// The extra row, under the three of the box (rows are 0x18 apart from y = 0x39).
+// Tune these if the text does not sit well on the art.
+#define DISCARD_ROW_X       0x8C
+#define DISCARD_ROW_Y       (0x39 + 3 * 0x18 + 8)
+#define DISCARD_COLOR_ON    0xA0
+#define DISCARD_COLOR_OFF   0x50
+
+static void menu_discard_draw_row(int selected)
+{
+    sprintf(PRINT_TEXT_BUFFER, "%sDISCARD", selected ? ">" : " ");
+    PrintText8x8(DISCARD_ROW_X, DISCARD_ROW_Y,
+                 (unsigned char)(selected ? DISCARD_COLOR_ON : DISCARD_COLOR_OFF), 1);
+}
+
+// Item action 3 (called every frame while it owns the screen, like the others;
+// see the flag bits tested after g_ItemActionFunctions[] in menu_item_submenu:
+// 4 = back to the action list, 2 = done and close).
+static int menu_item_discard(void)
+{
+    const unsigned char slot = (unsigned char)((DAT_00ae9f23 >> 1) - 4);
+    if (slot >= g_TotalHeldItems ||
+        !menu_item_discardable(*(ITEM_SLOTS + (unsigned int)slot * 2))) {
+        DAT_00ae9f13 = DAT_00ae9f13 | 4;
+        return 0;
+    }
+
+    sprintf(PRINT_TEXT_BUFFER, "DISCARD?  ACTION: YES  CANCEL: NO");
+    PrintText8x8(24, 0xba, DISCARD_COLOR_ON, 1);
+
+    if ((dpad_pressed_byte1() & 0x80) != 0) {          // cancel: no
+        play_sfx(3, 5, 0);
+        DAT_00ae9f13 = DAT_00ae9f13 | 4;
+        return 0;
+    }
+    if ((dpad_pressed_byte1() & 0x40) != 0) {          // confirm: yes
+        play_sfx(3, 6, 0);
+        *(ITEM_SLOTS + (unsigned int)slot * 2) = 0;
+        *(ITEM_SLOTS + (unsigned int)slot * 2 + 1) = 0;
+        rearrange_item_slots();                        // compacts, fixes the equipped slot and the slot bitmask
+        menu_update_selected_item();
+        DAT_00ae9f13 = DAT_00ae9f13 | 2;
+    }
+    return 0;
+}
+
 static void menu_item_submenu(void)
 {
     unsigned char bVar1;
@@ -1944,7 +2009,7 @@ static void menu_item_submenu(void)
                         DAT_00ae9f21 = 4;
                         DAT_00ae9f22 = 0;
                     }
-                } else if ((DAT_00ae9f24 != 0) && (DAT_00ae9f24 < 3)) {
+                } else if ((DAT_00ae9f24 != 0) && (DAT_00ae9f24 < 4)) {
                     DAT_00ae9f21 = 4;
                     DAT_00ae9f22 = 0;
                     DAT_00ae9f13 = DAT_00ae9f13 & 0xfb;
@@ -1954,7 +2019,7 @@ static void menu_item_submenu(void)
             }
             if ((pad_held_byte1() & 0x50) != 0) {
                 if ((pad_held_byte1() & 0x10) == 0) {
-                    if (DAT_00ae9f24 < 2) {
+                    if (DAT_00ae9f24 < (menu_item_discardable(g_bItemMenuSelectedItemId) ? 3 : 2)) {
                         DAT_00ae9f24 = DAT_00ae9f24 + 1;
                     }
                 } else if (DAT_00ae9f24 != 0) {
@@ -2052,6 +2117,13 @@ submenu_default:
             bVar5 = (unsigned char)uVar2 + 1;
             uVar2 = (unsigned short)bVar5;
         } while (bVar5 < 3);
+
+        // Port-only: the DISCARD row, once the box is open and still.
+        if (((DAT_00ae9f27 & 0x80) != 0) && (DAT_00ae9f28 == 0) &&
+            ((DAT_00ae9f21 == 2) || (DAT_00ae9f21 == 4)) &&
+            menu_item_discardable(g_bItemMenuSelectedItemId)) {
+            menu_discard_draw_row(DAT_00ae9f24 == 3);
+        }
     }
 }
 

@@ -39,7 +39,7 @@ void input_test_state(void)
         PlayerPad_Update();
 
         // --- F1 detection (direct GetAsyncKeyState, not via PS1 pipeline) ---
-        int f1Down = (plat_key_state(VK_F1) & 0x8000) ? 1 : 0;
+        int f1Down = (plat_key_state(VK_F4) & 0x8000) ? 1 : 0;       // the debug menu key (was F1; F1 is OPEN OPTIONS now)
         int f1Pressed = f1Down && !prevF1;
         prevF1 = f1Down;
 
@@ -277,7 +277,7 @@ void texture_viewer_state(void)
         if (plat_key_state(VK_UP)     & 0x8000) keys |= 0x004;
         if (plat_key_state(VK_DOWN)   & 0x8000) keys |= 0x008;
         if (plat_key_state('R')       & 0x8000) keys |= 0x010;
-        if (plat_key_state(VK_F1)     & 0x8000) keys |= 0x020;
+        if (plat_key_state(VK_F4)     & 0x8000) keys |= 0x020;
         if (plat_key_state(VK_ESCAPE) & 0x8000) keys |= 0x040;
 
         int newKeys = keys & ~prevKeys;
@@ -450,7 +450,7 @@ int texture_viewer_overlay(void)
     if (plat_key_state(VK_UP)     & 0x8000) keys |= 0x004;
     if (plat_key_state(VK_DOWN)   & 0x8000) keys |= 0x008;
     if (plat_key_state('R')       & 0x8000) keys |= 0x010;
-    if (plat_key_state(VK_F11)    & 0x8000) keys |= 0x020;
+    if (plat_key_state(VK_F3)     & 0x8000) keys |= 0x020;
     if (plat_key_state(VK_ESCAPE) & 0x8000) keys |= 0x040;
 
     int newKeys = keys & ~prevKeys;

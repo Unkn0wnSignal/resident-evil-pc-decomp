@@ -73,6 +73,12 @@ int QolPadL3Bit(void)
 	return (MarniXInput::IsConnected() || !g_bPadConnected) ? 16 : 18;
 }
 
+// Which button order the pad bits follow (see the two default tables above).
+int QolPadIsXInputLayout(void)
+{
+	return (MarniXInput::IsConnected() || !g_bPadConnected) ? 1 : 0;
+}
+
 // L2: the left trigger on an XInput / SDL pad (bit 18), button 7 on a HID pad (bit 14).
 int QolPadL2Bit(void)
 {
