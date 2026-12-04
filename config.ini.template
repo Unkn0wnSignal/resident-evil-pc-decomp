@@ -49,6 +49,9 @@ CRTCurvature=0
 ; game is then drawn at InternalScale x 320x240 and scaled to the window even
 ; while both are off, which is a little softer than drawing straight to it.
 LivePostFx=0
+; How a movie (FMV) fills the window: 0 = 4:3, the original shape, with black bars
+; on a wider window (default); 1 = stretched to the whole display.
+FmvAspect=0
 
 [Assets]
 ; Folder that holds the USA/ and JPN/ data trees. Relative paths are resolved
@@ -107,10 +110,11 @@ QuickSave=0
 ; of a second. Not while aiming. Also under OPTIONS > GAME.
 QuickTurn=0
 ; 1 = the QUICK KNIFE hotkey (L2 on the pad by default, no key; rebind it under
-; [Hotkeys] / [PadHotkeys] or on OPTIONS > INPUT) swaps the knife in, slashes,
-; and puts your weapon back. Each swap reads the weapon's files from disk, as
-; the pause menu does, so there is a short hitch. Needs the knife in your
-; inventory; if you are hit mid-way the weapon is put back at once. Also under
+; [Hotkeys] / [PadHotkeys] or on OPTIONS > INPUT): HOLD it for the knife stance,
+; and let go to get your weapon back. While it is held the knife is yours: Action
+; slashes, you can turn and lock on. Each swap reads the weapon's files from disk
+; as the pause menu does, so there is a short hitch. Needs the knife in your
+; inventory; if you are hit, the weapon is put back at once. Also under
 ; OPTIONS > GAME.
 QuickKnife=0
 ; 1 = SKIP DIALOGUE: a press of Action or Cancel finishes the text being typed,
@@ -132,19 +136,28 @@ ShowFps=0
 ; (see the asset migrator) are offered. Nothing is written to bonus.dat.
 UnlockAllCostumes=0
 
+[Input]
+; How the gamepad buttons are NAMED on OPTIONS > INPUT: auto, xbox, playstation or
+; nintendo. Labels only - it never changes what a button does. auto = Xbox names for
+; an XInput / SDL pad, PlayStation names for a plain HID pad.
+PadStyle=auto
+
 [Hotkeys]
-; Keyboard hotkeys: F2-F12 (not F10, which Windows takes for its window menu),
-; a letter or a digit. Rebind them on OPTIONS > INPUT. F1 is the debug menu.
+; Keyboard hotkeys: F1-F12,
+; a letter or a digit. Rebind them on OPTIONS > INPUT. F4 is the debug menu (debug only).
 Crt=F2
-Fps=F3
+Fps=F10
 QuickSave=F5
 QuickLoad=F9
-SlotPrev=F6
-SlotNext=F7
+SlotPrev=F7
+SlotNext=F6
 ; The original's F9: press twice to return to the title (in game) or to exit.
 Reset=F8
-; Slash with the knife, then the weapon is back (needs QuickKnife=1 under [QoL]).
+; Hold for the knife stance, let go for your weapon back (needs QuickKnife=1 under [QoL]).
 QuickKnife=NONE
+; F11 toggles fullscreen; F1 opens the options menu in game (the Select chord still works).
+Fullscreen=F11
+OptionsMenu=F1
 ; Any of them can be NONE (OPTIONS > INPUT: DEL clears the selected one).
 
 [PadHotkeys]
@@ -164,8 +177,10 @@ SlotPrev=default
 SlotNext=default
 Reset=default
 QuickKnife=default
+Fullscreen=default
+OptionsMenu=default
 
 [Debug]
-; Master switch for the port-added debug features: F1 debug menu, F11
+; Master switch for the port-added debug features: F4 debug menu, F3
 ; texture viewer, F12 collision overlay. 0 = off, 1 = on.
 EnableDebug=0

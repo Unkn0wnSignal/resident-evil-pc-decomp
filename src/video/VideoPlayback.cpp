@@ -337,6 +337,28 @@ static BOOL UsesScenarioCut(void)
 }
 
 // ============================================================================
+// FMV aspect ([Video] FmvAspect, saved key 48; OPTIONS > DISPLAY > FMV ASPECT).
+//
+// The renderer keeps the picture 4:3 by default (MarniDX::SetAspectLock(TRUE): a
+// movie, drawn over "the whole back buffer" by the video backends and the subtitle /
+// credits overlays, gets the largest centred 4:3 rectangle with black bars, at any
+// window size). FmvAspect=1 lifts that lock for as long as a movie plays, so it
+// fills the display; FmvClose() puts it back on every way out of a movie.
+// ============================================================================
+static void FmvAspectBegin(void)
+{
+    MarniDX* dx = Marni_DX();
+    if (dx != NULL) dx->SetAspectLock(g_iFmvAspect != 0 ? FALSE : TRUE);
+}
+
+static void FmvClose(void)
+{
+    MarniDX* dx = Marni_DX();
+    if (dx != NULL) dx->SetAspectLock(TRUE);
+    plat_video_close();
+}
+
+// ============================================================================
 // UpdateVideoPlayback - FMV playback state machine (0x00474e00)
 // ============================================================================
 void UpdateVideoPlayback(void)
@@ -380,11 +402,13 @@ void UpdateVideoPlayback(void)
                     Ps1EndingCredits_End();
                     Ps1FmvSubtitles_End();
                     g_bMCINotifyEnabled = FALSE;
-                    plat_video_close();
+                    FmvClose();
                     setMenuScreenOffset(320, 240, 0, 0, 0);
                     CenterScreenOrigin();
                     return;
                 }
+
+                FmvAspectBegin();      // port: [Video] FmvAspect
 
                 // JPN prologue subtitle track, if the config asked for it and
                 // the JPN assets are present.
@@ -396,7 +420,7 @@ void UpdateVideoPlayback(void)
                 Ps1EndingCredits_End();
                 Ps1FmvSubtitles_End();
                 g_bMCINotifyEnabled = FALSE;
-                plat_video_close();
+                FmvClose();
                 setMenuScreenOffset(320, 240, 0, 0, 0);
                 CenterScreenOrigin();
             }
@@ -471,14 +495,14 @@ void UpdateVideoPlayback(void)
 
                 setMenuScreenOffset(320, 240, 0, 0, 0);
                 CenterScreenOrigin();
-                plat_video_close();
+                FmvClose();
             }
         }
         break;
 
     case 3: // Cleanup
         {
-            plat_video_close();
+            FmvClose();
             Ps1EndingCredits_End();
             Ps1FmvSubtitles_End();
             ResumeGameSoundsAsync();

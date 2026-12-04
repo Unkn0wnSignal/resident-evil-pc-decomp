@@ -132,12 +132,33 @@ static BOOL MciOpenAndPlay(const char* absPath, int playToMs)
 
     s_windowCreated = TRUE;
 
-    // Fill the whole client area. The MCI AVI video is always 320x240; MCI
-    // handles centering within the destination.
+    // The destination rectangle. The MCI AVI video is always 320x240 (4:3), and MCI
+    // STRETCHES it to whatever rectangle it is given - it does not centre it - so
+    // filling the client area of a 16:9 window stretched every movie to 16:9. Unlike
+    // the Media Foundation path below, which goes through MarniDX and its aspect lock,
+    // this movie draws itself, so the shape has to be chosen here:
+    //   [Video] FmvAspect=0 (default): the largest centred 4:3 rectangle, the same
+    //     one the renderer's aspect lock gives (black bars beside it);
+    //   FmvAspect=1: the whole client area, as before.
+    // Read when the movie opens; a window resize during the movie is not followed.
     RECT clientRect;
     GetClientRect(g_hWnd, &clientRect);
-    sprintf_s(cmd, sizeof(cmd), "put movie destination at 0 0 %d %d",
-              clientRect.right - 1, clientRect.bottom - 1);
+    int dstX = 0, dstY = 0;
+    int dstW = clientRect.right, dstH = clientRect.bottom;
+    if (g_iFmvAspect == 0 && dstW > 0 && dstH > 0) {
+        int fitW = dstW;
+        int fitH = dstW * 3 / 4;
+        if (fitH > dstH) {                  // too tall for the window: fit the height instead
+            fitH = dstH;
+            fitW = dstH * 4 / 3;
+        }
+        dstX = (dstW - fitW) / 2;
+        dstY = (dstH - fitH) / 2;
+        dstW = fitW;
+        dstH = fitH;
+    }
+    sprintf_s(cmd, sizeof(cmd), "put movie destination at %d %d %d %d",
+              dstX, dstY, dstW - 1, dstH - 1);
     mciSendStringA(cmd, NULL, 0, g_hWnd);
 
     // The cut points are frame numbers; MCIAVI already defaults to the frames

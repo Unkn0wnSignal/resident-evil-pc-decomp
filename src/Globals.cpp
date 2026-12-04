@@ -2043,18 +2043,24 @@ bool           g_bCheatInvincible = false;
 bool           g_bCheatInfAmmo = false;
 int            g_qolRoomSelectRequest = 0;
 int            g_iQolQkRequest = 0;
+int            g_qolOptionsRequest = 0;
+int            g_iPadStyle = 0;
+bool           g_bQolKnifeHeld = false;
 bool           g_bQolRunInBackground = false;
 bool           g_bQolShowFps = false;
+int            g_iFmvAspect = 0;
 int            g_iPostLive = 0;
 BOOL           g_bPostChainActive = FALSE;
 int            g_iPostScaleBuilt = 1;
 int            g_iPostDownStart = 0;      // what this run started with (ConfigFile_Load)
 int            g_iPostCrtStart = 0;
 // F2 CRT, F3 FPS, F5 quick save, F9 quick load, F6 / F7 slot -/+, F8 reset.
-unsigned char  g_QolHotkeys[HK_COUNT] = { 0x71, 0x72, 0x74, 0x78, 0x75, 0x76, 0x77, 0 };   // QUICK KNIFE: no key by default
+// CRT F2, FPS F10, quick save F5, quick load F9, slot - F7, slot + F6, reset F8,
+// quick knife none, fullscreen F11, open options F1.
+unsigned char  g_QolHotkeys[HK_COUNT] = { 0x71, 0x79, 0x74, 0x78, 0x76, 0x75, 0x77, 0, 0x7A, 0x70 };
 // The same hotkeys on the gamepad: a pad mask bit (0-31), -1 = none, -2 = the
 // default (L3 quick save, R3 quick load, L2 quick knife, nothing for the rest).
-short          g_QolPadHotkeys[HK_COUNT] = { -2, -2, -2, -2, -2, -2, -2, -2 };
+short          g_QolPadHotkeys[HK_COUNT] = { -2, -2, -2, -2, -2, -2, -2, -2, -2, -2 };
 bool           g_bQolUnlockAllCostumes = false;
 bool           g_bSaturnBattleGame = false;
 bool           g_bWesternDifficultyOption = false;

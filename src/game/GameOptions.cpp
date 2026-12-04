@@ -757,14 +757,15 @@ static void page_display(unsigned int nav)
     // game would lose it. Whether a change is live depends on the renderer
     // having built its post chain (g_bPostChainActive, [Video] LivePostFx).
     const int live = g_bPostChainActive ? 1 : 0;
-    int fxIds[7];
+    int fxIds[8];
     int fx = 0;
     fxIds[fx++] = 0;
-    if (!s_inGameMenu) fxIds[fx++] = 1;
+    fxIds[fx++] = 1;                    // in game too: it is saved and takes effect next launch
     fxIds[fx++] = 2;
     fxIds[fx++] = 3;
     fxIds[fx++] = 4;
     fxIds[fx++] = 5;
+    fxIds[fx++] = 7;                    // FMV ASPECT: how a movie fills the window; read when a movie starts
     fxIds[fx++] = 6;                    // SHOW FPS: not a PS1-look row, but it belongs to what is drawn
     const int restart = options_restart_pending();
 
@@ -788,7 +789,8 @@ static void page_display(unsigned int nav)
             break;
         case 1:
             snprintf(zbuf, sizeof(zbuf), "%dX", g_iPostScale);
-            r = opt_row("INTERNAL SCALE", "RENDER SIZE BEFORE THE DOWNSCALE. RESTART");
+            r = opt_row("INTERNAL SCALE", s_inGameMenu ? "INTERNAL SIZE. APPLIES NEXT LAUNCH"
+                                                        : "RENDER SIZE BEFORE THE DOWNSCALE. RESTART");
             opt_row_value(r, zbuf, 1);
             break;
         case 2:
@@ -810,6 +812,10 @@ static void page_display(unsigned int nav)
             snprintf(cbuf, sizeof(cbuf), "%d%%", g_iCrtCurvature);
             r = opt_row("CURVATURE", "CRT SCREEN CURVE. HOLD TO SPEED UP");
             opt_row_value(r, cbuf, 1);
+            break;
+        case 7:
+            r = opt_row("FMV ASPECT", "FMV SHAPE: ORIGINAL 4:3 OR STRETCHED");
+            opt_row_value(r, g_iFmvAspect ? "STRETCHED" : "4:3", 1);
             break;
         default:
             r = opt_row("SHOW FPS", "FRAME RATE COUNTER, TOP RIGHT");
@@ -863,6 +869,10 @@ static void page_display(unsigned int nav)
             case 6:
                 g_bQolShowFps = !g_bQolShowFps;
                 if (s_inGameMenu) ConfigFile_SaveQol();     // in the game it is kept at once
+                break;
+            case 7:
+                g_iFmvAspect = g_iFmvAspect ? 0 : 1;        // applies the next time a movie starts
+                if (s_inGameMenu) ConfigFile_SaveQol();
                 break;
             }
             // The strengths repeat on a held key; the sound only on a fresh press.
@@ -931,15 +941,56 @@ static const char* key_name(unsigned char vk, char* buf, size_t size)
 
 // Pad mask bit -> name. Bits 0-3 are the stick, 4-7 the POV hat / D-pad, 8 and
 // up the buttons (MarniInput.h's mask contract).
+// How the pad's buttons are NAMED (OPTIONS > INPUT > CONTROLLER). The bits follow one of
+// two button orders (the default tables in InputSystem.cpp): the XInput / SDL one
+// (A B X Y LB RB Back Start, stick clicks, LT RT) or a HID / DualShock one (square cross
+// circle triangle L1 R1 L2 R2 share options L3 R3). Each bit is first given its
+// PHYSICAL role - the bottom / right / left / top face button, the shoulders and
+// triggers, the two centre buttons, the stick clicks - and the style only picks the
+// name for that role: the bottom button is A on an Xbox pad, CROSS on a PlayStation
+// one and B on a Nintendo one. Nothing about what the buttons DO changes.
+enum { PR_SOUTH, PR_EAST, PR_WEST, PR_NORTH, PR_L1, PR_R1, PR_L2, PR_R2,
+       PR_SELECT, PR_START, PR_L3, PR_R3, PR_COUNT };
+
+static int pad_role(int bit)
+{
+    static const signed char kXInput[12] = {        // bits 8..19
+        PR_SOUTH, PR_EAST, PR_WEST, PR_NORTH, PR_L1, PR_R1,
+        PR_SELECT, PR_START, PR_L3, PR_R3, PR_L2, PR_R2,
+    };
+    static const signed char kHid[12] = {
+        PR_WEST, PR_SOUTH, PR_EAST, PR_NORTH, PR_L1, PR_R1,
+        PR_L2, PR_R2, PR_SELECT, PR_START, PR_L3, PR_R3,
+    };
+    if (bit < 8 || bit > 19) return -1;
+    return QolPadIsXInputLayout() ? kXInput[bit - 8] : kHid[bit - 8];
+}
+
+// 1 xbox, 2 playstation, 3 nintendo: the chosen one, or what the pad in use looks like.
+static int pad_style_resolved(void)
+{
+    if (g_iPadStyle >= 1 && g_iPadStyle <= 3) return g_iPadStyle;
+    return QolPadIsXInputLayout() ? 1 : 2;
+}
+
 static const char* pad_name(int bit, char* buf, size_t size)
 {
     static const char* const kDirs[8] = {
         "LS-U", "LS-D", "LS-L", "LS-R", "DP-U", "DP-D", "DP-L", "DP-R",
     };
+    static const char* const kNames[4][PR_COUNT] = {
+        { 0 },
+        // S        E         W         N           L1    R1    L2    R2    SELECT   START      L3    R3
+        { "A",      "B",      "X",      "Y",        "LB", "RB", "LT", "RT", "VIEW",  "MENU",    "LS", "RS" },
+        { "CROSS",  "CIRCLE", "SQUARE", "TRIANGLE", "L1", "R1", "L2", "R2", "SHARE", "OPTIONS", "L3", "R3" },
+        { "B",      "A",      "Y",      "X",        "L",  "R",  "ZL", "ZR", "-",     "+",       "LS", "RS" },
+    };
     if (bit >= 0 && bit < 8) return kDirs[bit];
-    if (bit == QolPadL2Bit()) { snprintf(buf, size, "L2"); return buf; }
-    if (bit == QolPadL3Bit()) { snprintf(buf, size, "L3"); return buf; }
-    if (bit == QolPadR3Bit()) { snprintf(buf, size, "R3"); return buf; }
+    const int role = pad_role(bit);
+    if (role >= 0) {
+        snprintf(buf, size, "%s", kNames[pad_style_resolved()][role]);
+        return buf;
+    }
     snprintf(buf, size, "B%d", bit - 7);
     return buf;
 }
@@ -1012,6 +1063,39 @@ static int capture_any_key_down(void)
 }
 
 // Runs while a binding is being captured. Returns 1 while it owns the frame.
+// Unbind one function's key(s) / button(s). The slot keeps its mask - bind_key needs a
+// slot that still holds the function's mask to rebind - only its key goes to 0 (which
+// binding_list hides and plat_key_state treats as never pressed). vk == 0: all of them.
+static void unbind_key(int function, int vk)
+{
+    const unsigned int mask = kFunctions[function].mask;
+    for (int i = 0; i < 32; i++) {
+        if (g_JoyRemapTbl[0][i] == mask && g_keyBindingData[i] != 0 &&
+            (vk == 0 || g_keyBindingData[i] == vk)) {
+            g_keyBindingData[i] = 0;
+        }
+    }
+    InitInputKeyBindings();
+}
+
+// bit < 0: every button of the function.
+static void unbind_pad(int function, int bit)
+{
+    const DWORD mask = kFunctions[function].mask;
+    for (int b = 0; b < 32; b++) {
+        if (g_JoyRemapTbl[1][b] == mask && (bit < 0 || b == bit)) g_JoyRemapTbl[1][b] = 0;
+    }
+}
+
+static int key_bound_to(int function, int vk)
+{
+    const unsigned int mask = kFunctions[function].mask;
+    for (int i = 0; i < 32; i++) {
+        if (g_JoyRemapTbl[0][i] == mask && g_keyBindingData[i] == vk) return 1;
+    }
+    return 0;
+}
+
 static int input_capture(int function)
 {
     if (s_capture == 0) return 0;
@@ -1019,12 +1103,13 @@ static int input_capture(int function)
     const int escape = (plat_key_state(VK_ESCAPE) & 0x8000) != 0;
     const int key = capture_any_key_down();
     const unsigned int pad = g_bPadConnected ? (unsigned int)read_sidewinder_pad() : 0;
+    const int clear = ((plat_key_state(0x2E) | plat_key_state(0x08)) & 0x8000) != 0;   // DEL, BACKSPACE
 
     if (s_capture == 1) {
         // The confirm press that started the capture may still be down. Only
         // the device being captured is waited on: a pad resting off-centre
         // must not hold up a keyboard binding, nor the other way round.
-        const int busy = (s_inputColumn == 0) ? (key != 0) : (pad != 0);
+        const int busy = (s_inputColumn == 0) ? (key != 0 || clear) : (pad != 0 || clear);
         if (!busy && !escape) {
             s_capture = 2;
             s_captureTimer = CAPTURE_TIMEOUT_FRAMES;
@@ -1036,6 +1121,11 @@ static int input_capture(int function)
     if (escape || --s_captureTimer <= 0) {
         finished = 1;
         opt_sfx(SFX_TITLE_CANCEL);
+    } else if (clear) {
+        // DEL / BACKSPACE: clear every key (or button) of this input.
+        if (s_inputColumn == 0) unbind_key(function, 0); else unbind_pad(function, -1);
+        finished = 1;
+        opt_sfx(SFX_TITLE_TYPE02);
     } else if (s_inputColumn == 0 && key != 0) {
         // A key a hotkey has would fire both: refuse it, as hotkey_capture does
         // for a key a game input has. (Clear the hotkey with DEL to free it.)
@@ -1043,6 +1133,10 @@ static int input_capture(int function)
         for (int o = 0; o < HK_COUNT; o++) if (g_QolHotkeys[o] == key) used = 1;
         if (used) {
             s_hkRefused = 2;
+        } else if (key_bound_to(function, key)) {
+            unbind_key(function, key);              // pressing a key this input already has removes just that one
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
         } else {
             bind_key(function, (unsigned char)key);
             finished = 1;
@@ -1055,6 +1149,10 @@ static int input_capture(int function)
         for (int o = 0; o < HK_COUNT; o++) if (QolPadHotkeyBit(o) == bit) used = 1;
         if (used) {
             s_hkRefused = 2;
+        } else if (bit >= 0 && bit < 32 && g_JoyRemapTbl[1][bit] == kFunctions[function].mask) {
+            unbind_pad(function, bit);              // a button this input already has: remove just that one
+            finished = 1;
+            opt_sfx(SFX_TITLE_TYPE02);
         } else {
             bind_pad(function, bit);
             finished = 1;
@@ -1070,10 +1168,16 @@ static int input_capture(int function)
 }
 
 // --- Hotkeys (keyboard only; rebound here, stored in [Hotkeys]) ----------------
-static const unsigned char kDefaultHotkeys[HK_COUNT] = { 0x71, 0x72, 0x74, 0x78, 0x75, 0x76, 0x77, 0 };
+static const unsigned char kDefaultHotkeys[HK_COUNT] = { 0x71, 0x79, 0x74, 0x78, 0x76, 0x75, 0x77, 0, 0x7A, 0x70 };
 static const char* const kHotkeyLabels[HK_COUNT] = {
     "CRT ON/OFF", "SHOW FPS", "QUICK SAVE", "QUICK LOAD", "QUICK SLOT -", "QUICK SLOT +",
-    "RESET / EXIT", "QUICK KNIFE",
+    "RESET / EXIT", "QUICK KNIFE", "FULLSCREEN", "OPEN OPTIONS",
+};
+// The order the hotkeys are listed in on OPTIONS > INPUT: OPEN OPTIONS first, then the
+// display ones, the quick save family, quick knife, and the reset last.
+static const int kHotkeyOrder[HK_COUNT] = {
+    HK_OPTIONS, HK_CRT, HK_FPS, HK_FULLSCREEN, HK_QSAVE, HK_QLOAD, HK_QSLOT_PREV,
+    HK_QSLOT_NEXT, HK_QKNIFE, HK_RESET,
 };
 static const char* const kHotkeyHelp[HK_COUNT] = {
     "TURNS THE CRT FILTER ON OR OFF",
@@ -1083,17 +1187,18 @@ static const char* const kHotkeyHelp[HK_COUNT] = {
     "PREVIOUS QUICK SAVE SLOT (OF 10)",
     "NEXT QUICK SAVE SLOT (OF 10)",
     "TITLE / EXIT PROMPT. PRESS IT TWICE",
-    "KNIFE SLASH, THEN YOUR WEAPON BACK",
+    "HOLD FOR KNIFE. LET GO: WEAPON BACK",
+    "TOGGLES FULLSCREEN / WINDOWED",
+    "OPENS THE OPTIONS MENU IN GAME",
 };
 
 static int s_inputScroll = 0;
 
-// F2-F12 (not F1, the debug menu; not F10, which Windows takes for its window
-// menu) and then the keys a game input can have.
+// F1-F12 (F10 included: the window handler swallows it, so Windows no longer takes
+// it for its window menu) and then the keys a game input can have.
 static int hotkey_capture_key(void)
 {
-    for (int vk = 0x71; vk <= 0x7B; vk++) {
-        if (vk == 0x79) continue;
+    for (int vk = 0x70; vk <= 0x7B; vk++) {
         if (plat_key_state(vk) & 0x8000) return vk;
     }
     return capture_any_key_down();
@@ -1185,7 +1290,7 @@ static int hotkey_capture(int h)
 
 // One line of the page. The page is a scrolling list: GAME: and its inputs,
 // a gap, OPTIONS: and the hotkeys, a gap, then the reset rows and BACK.
-enum { IL_HEADER, IL_FUNC, IL_HOTKEY, IL_TAIL, IL_GAP };
+enum { IL_HEADER, IL_FUNC, IL_HOTKEY, IL_TAIL, IL_GAP, IL_STYLE };
 struct InLine { int type; int id; const char* text; };
 
 #define INPUT_VISIBLE_LINES 13
@@ -1194,28 +1299,55 @@ static void page_input(unsigned int nav)
 {
     int* cursor = &s_cursor[PAGE_INPUT];
 
-    InLine lines[40];
-    int selLine[40];
+    // The list: CONTROLLER (the pad button naming style), GAME: and the nine inputs,
+    // OPTIONS: and the hotkeys, then the reset rows and BACK. Selectable entries are
+    // numbered in order: 0 = CONTROLLER, then FUNCTION_COUNT inputs, HK_COUNT hotkeys,
+    // three tail rows.
+    InLine lines[44];
+    int selLine[44];
     int n = 0, sel = 0;
+    selLine[sel++] = n; lines[n++] = { IL_STYLE, 0, NULL };
     lines[n++] = { IL_HEADER, 0, "GAME:" };
     for (int i = 0; i < FUNCTION_COUNT; i++) { selLine[sel++] = n; lines[n++] = { IL_FUNC, i, NULL }; }
     lines[n++] = { IL_GAP, 0, NULL };
     lines[n++] = { IL_HEADER, 0, "OPTIONS:" };
-    for (int h = 0; h < HK_COUNT; h++) { selLine[sel++] = n; lines[n++] = { IL_HOTKEY, h, NULL }; }
+    for (int p = 0; p < HK_COUNT; p++) { selLine[sel++] = n; lines[n++] = { IL_HOTKEY, kHotkeyOrder[p], NULL }; }
     lines[n++] = { IL_GAP, 0, NULL };
     static const char* const kTail[3] = { "RESET KEYBOARD", "RESET GAMEPAD", "BACK" };
     for (int t = 0; t < 3; t++) { selLine[sel++] = n; lines[n++] = { IL_TAIL, t, kTail[t] }; }
     const int selCount = sel;
 
-    const int onFunc = (*cursor < FUNCTION_COUNT);
-    const int onHotkey = (*cursor >= FUNCTION_COUNT && *cursor < FUNCTION_COUNT + HK_COUNT);
-    const int hotkey = *cursor - FUNCTION_COUNT;
-    const int tail = *cursor - FUNCTION_COUNT - HK_COUNT;
+    // Where the cursor is (recomputed after it moves, below).
+    #define IN_FN(c)     ((c) - 1)
+    #define IN_HKPOS(c)  ((c) - 1 - FUNCTION_COUNT)
+    int onStyle   = (*cursor == 0);
+    int fnIdx     = IN_FN(*cursor);
+    int onFunc    = (fnIdx >= 0 && fnIdx < FUNCTION_COUNT);
+    int hkPos     = IN_HKPOS(*cursor);
+    int onHotkey  = (hkPos >= 0 && hkPos < HK_COUNT);
+    int hotkey    = onHotkey ? kHotkeyOrder[hkPos] : -1;      // the hotkey id (the list is in display order)
+    int tail      = hkPos - HK_COUNT;
 
     int capturing = 0;
-    if (onFunc) capturing = input_capture(*cursor);
+    if (onFunc) capturing = input_capture(fnIdx);
     else if (onHotkey) capturing = hotkey_capture(hotkey);
     if (capturing) nav = 0;
+
+    // DEL / BACKSPACE on a selected input or hotkey clears it (the column the cursor is
+    // in): no need to press ENTER first. Edge-detected so a held key clears once.
+    static int s_prevDel = 0;
+    const int delNow = ((plat_key_state(0x2E) | plat_key_state(0x08)) & 0x8000) != 0;
+    if (!capturing && delNow && !s_prevDel) {
+        if (onFunc) {
+            if (s_inputColumn == 0) unbind_key(fnIdx, 0); else unbind_pad(fnIdx, -1);
+            opt_sfx(SFX_TITLE_TYPE02);
+        } else if (onHotkey) {
+            if (s_inputColumn == 0) g_QolHotkeys[hotkey] = 0;
+            else                    g_QolPadHotkeys[hotkey] = QOL_PADHK_NONE;
+            opt_sfx(SFX_TITLE_TYPE02);
+        }
+    }
+    s_prevDel = delNow;
 
     s_rowCount = selCount;
     if (!capturing) {
@@ -1224,16 +1356,14 @@ static void page_input(unsigned int nav)
             s_inputColumn = !s_inputColumn;
             opt_sfx(SFX_TITLE_TYPE01);
         }
+        if (onStyle && (nav & (NAV_LEFT | NAV_RIGHT | NAV_CONFIRM))) {
+            const int d = (nav & NAV_LEFT) ? -1 : 1;
+            g_iPadStyle = (g_iPadStyle + 4 + d) % 4;        // AUTO, XBOX, PLAYSTATION, NINTENDO
+            opt_sfx(SFX_TITLE_TYPE01);
+        }
         if (nav & NAV_CANCEL) { opt_goto(PAGE_ROOT); return; }
         if (nav & NAV_CONFIRM) {
-            if (onFunc) {
-                if (s_inputColumn == 0 || g_bPadConnected) {
-                    s_capture = 1;
-                    opt_sfx(SFX_TITLE_TYPE02);
-                } else {
-                    opt_sfx(SFX_TITLE_CANCEL);
-                }
-            } else if (onHotkey) {
+            if (onFunc || onHotkey) {
                 if (s_inputColumn == 0 || g_bPadConnected) {
                     s_capture = 1;
                     opt_sfx(SFX_TITLE_TYPE02);
@@ -1256,17 +1386,25 @@ static void page_input(unsigned int nav)
                            sizeof(g_JoyRemapTbl[1]));
                     InstallPadDefaultBindings();
                 }
-                // ... and the pad hotkeys: L3 quick save, R3 quick load, nothing else.
+                // ... and the pad hotkeys: L3 quick save, R3 quick load, L2 quick knife, nothing else.
                 for (int h = 0; h < HK_COUNT; h++) g_QolPadHotkeys[h] = QOL_PADHK_DEFAULT;
                 opt_sfx(SFX_TITLE_TYPE02);
-            } else {
+            } else if (tail == 2) {
                 opt_goto(PAGE_ROOT);
                 return;
             }
         }
     }
     if (*cursor >= selCount) *cursor = selCount - 1;
-    if (*cursor >= FUNCTION_COUNT + HK_COUNT) s_inputColumn = 0;     // the reset rows have no gamepad column
+
+    // Where the cursor is NOW (it may have moved): drives the columns, hint and help below.
+    onStyle  = (*cursor == 0);
+    fnIdx    = IN_FN(*cursor);
+    onFunc   = (fnIdx >= 0 && fnIdx < FUNCTION_COUNT);
+    hkPos    = IN_HKPOS(*cursor);
+    onHotkey = (hkPos >= 0 && hkPos < HK_COUNT);
+    tail     = hkPos - HK_COUNT;
+    if (!onFunc && !onHotkey) s_inputColumn = 0;     // CONTROLLER and the reset rows have no gamepad column
 
     // Keep the cursor's line on screen, with a line of margin so the header
     // above the first entry of a section shows when it is reached.
@@ -1276,8 +1414,10 @@ static void page_input(unsigned int nav)
     if (s_inputScroll > n - INPUT_VISIBLE_LINES) s_inputScroll = n - INPUT_VISIBLE_LINES;
     if (s_inputScroll < 0) s_inputScroll = 0;
 
-    if (s_capture == 0 && *cursor >= FUNCTION_COUNT && *cursor < FUNCTION_COUNT + HK_COUNT) {
+    if (s_capture == 0 && (onFunc || onHotkey)) {
         s_hintOverride = "ENTER:REBIND DEL:CLEAR </>:COLUMN";
+    } else if (s_capture == 0 && onStyle) {
+        s_hintOverride = "LEFT/RIGHT: CHANGE   ESC: BACK";
     }
     opt_draw_frame("OPTIONS - INPUT");
 
@@ -1285,7 +1425,7 @@ static void page_input(unsigned int nav)
     const int padX = 216;
     const int pitch = 12;
     const int top = 44;
-    const int twoColumns = (*cursor < FUNCTION_COUNT + HK_COUNT);
+    const int twoColumns = (onFunc || onHotkey);
     opt_text(keyX, 30, (!twoColumns || s_inputColumn == 0) ? COL_SELECTED : COL_NORMAL, "KEYBOARD");
     opt_text(padX, 30, (twoColumns && s_inputColumn == 1) ? COL_SELECTED : COL_NORMAL, "GAMEPAD");
 
@@ -1294,14 +1434,24 @@ static void page_input(unsigned int nav)
     int selIndex = 0;
     for (int k = 0; k < n; k++) {
         const InLine& L = lines[k];
-        const int isSel = (L.type == IL_FUNC || L.type == IL_HOTKEY || L.type == IL_TAIL);
+        const int isSel = (L.type == IL_STYLE || L.type == IL_FUNC || L.type == IL_HOTKEY || L.type == IL_TAIL);
         const int mySel = isSel ? selIndex++ : -1;
         const int row = k - s_inputScroll;
         if (row < 0 || row >= INPUT_VISIBLE_LINES) continue;
         const int y = top + row * pitch;
         const int here = (mySel == *cursor);
 
-        if (L.type == IL_HEADER) {
+        if (L.type == IL_STYLE) {
+            // CONTROLLER: how the pad buttons are named. AUTO shows what it resolved to.
+            static const char* const kStyleName[4] = { "AUTO", "XBOX", "PLAYSTATION", "NINTENDO" };
+            static const char* const kResolved[4] = { "", "XBOX", "PLAYSTATION", "NINTENDO" };
+            char value[32];
+            if (g_iPadStyle == 0) snprintf(value, sizeof(value), "AUTO (%s)", kResolved[pad_style_resolved()]);
+            else                  snprintf(value, sizeof(value), "%s", kStyleName[g_iPadStyle]);
+            if (here) opt_rect(OPT_ROW_X - 4, y - 2, 288 + 8, 12, 0x30, 50);
+            opt_text(OPT_ROW_X, y, here ? COL_SELECTED : COL_NORMAL, "CONTROLLER");
+            opt_text(keyX, y, here ? COL_SELECTED : COL_NORMAL, "< %s >", value);
+        } else if (L.type == IL_HEADER) {
             opt_text(OPT_ROW_X, y, COL_TITLE, "%s", L.text);
             opt_rect(OPT_ROW_X - 4, y + 9, 320 - 2 * (OPT_ROW_X - 4), 1, 0x40, 60);
         } else if (L.type == IL_FUNC) {
@@ -1351,25 +1501,30 @@ static void page_input(unsigned int nav)
     if (s_inputScroll > 0)                      opt_text(304, 30, COL_DISABLED, "^");
     if (s_inputScroll < n - INPUT_VISIBLE_LINES) opt_text(304, top + INPUT_VISIBLE_LINES * pitch - 2, COL_DISABLED, "v");
 
-    // Help for the row the cursor is on NOW (the locals above are from before it moved).
-    const int hkNow = *cursor - FUNCTION_COUNT;
-    const int tailNow = *cursor - FUNCTION_COUNT - HK_COUNT;
+    // Help for the row the cursor is on NOW.
     if (s_capture != 0 && s_hkRefused != 0) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, s_hkRefused == 2 ? "THAT IS A HOTKEY. TRY ANOTHER, OR ESC"
                                                                     : "THAT IS A GAME INPUT. TRY ANOTHER, OR ESC");
+    } else if (s_capture != 0 && onFunc) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "SAME ONE REMOVES IT. DEL: CLEAR ALL");
     } else if (s_capture != 0) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, s_inputColumn == 0 ? "PRESS A KEY. ESC CANCELS, DEL CLEARS"
-                                                                      : "PRESS A BUTTON. ESC CANCELS");
-    } else if (*cursor < FUNCTION_COUNT) {
+                                                                      : "PRESS BUTTON. ESC CANCELS, DEL CLEARS");
+    } else if (onStyle) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "HOW THE PAD BUTTONS ARE NAMED BELOW");
+    } else if (onFunc) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "LEFT/RIGHT: COLUMN   SELECT: REBIND");
-    } else if (hkNow >= 0 && hkNow < HK_COUNT) {
-        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "%s", kHotkeyHelp[hkNow]);
-    } else if (tailNow == 0) {
+    } else if (onHotkey) {
+        opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "%s", kHotkeyHelp[kHotkeyOrder[hkPos]]);
+    } else if (tail == 0) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT KEYS AND HOTKEYS");
-    } else if (tailNow == 1) {
+    } else if (tail == 1) {
         opt_text(OPT_ROW_X, OPT_HELP_Y, COL_HELP, "RESTORE THE DEFAULT PAD AND PAD HOTKEYS");
     }
+    #undef IN_FN
+    #undef IN_HKPOS
 }
+
 
 // ---------------------------------------------------------------------------
 // GAME
@@ -1469,15 +1624,15 @@ static void page_game(unsigned int nav)
     int n = 0;
     if (s_inGameMenu) {
         ids[n++] = GR_CREDITS; ids[n++] = GR_SUBS;  ids[n++] = GR_SKIPFMV;
-        ids[n++] = GR_DOORS;   ids[n++] = GR_QSAVE; ids[n++] = GR_QTURN;
-        ids[n++] = GR_QKNIFE;  ids[n++] = GR_TEXT;  ids[n++] = GR_BG;
+        ids[n++] = GR_TEXT;    ids[n++] = GR_DOORS; ids[n++] = GR_QSAVE;
+        ids[n++] = GR_QTURN;   ids[n++] = GR_QKNIFE; ids[n++] = GR_BG;
         ids[n++] = GR_BACK;
     } else {
         ids[n++] = GR_MODE;    ids[n++] = GR_REGION;  ids[n++] = GR_CREDITS;
-        ids[n++] = GR_SUBS;    ids[n++] = GR_SKIPFMV; ids[n++] = GR_BATTLE;
-        ids[n++] = GR_WESTERN; ids[n++] = GR_HD;      ids[n++] = GR_INTROS;
-        ids[n++] = GR_DOORS;   ids[n++] = GR_QSAVE;   ids[n++] = GR_QTURN;
-        ids[n++] = GR_QKNIFE;  ids[n++] = GR_TEXT;    ids[n++] = GR_BG;
+        ids[n++] = GR_SUBS;    ids[n++] = GR_SKIPFMV; ids[n++] = GR_TEXT;
+        ids[n++] = GR_BATTLE;  ids[n++] = GR_WESTERN; ids[n++] = GR_HD;
+        ids[n++] = GR_INTROS;  ids[n++] = GR_DOORS;   ids[n++] = GR_QSAVE;
+        ids[n++] = GR_QTURN;   ids[n++] = GR_QKNIFE;  ids[n++] = GR_BG;
         ids[n++] = GR_RESTART; ids[n++] = GR_BACK;
     }
 
@@ -1551,8 +1706,8 @@ static void page_game(unsigned int nav)
             // Which pad button it is on right now, so the line says "L2" and not "a hotkey".
             char pb[12];
             const int bit = QolPadHotkeyBit(HK_QKNIFE);
-            snprintf(qkhelp, sizeof(qkhelp), "%s: SLASH, THEN YOUR WEAPON BACK",
-                     bit >= 0 ? pad_name(bit, pb, sizeof(pb)) : "SET A HOTKEY ON INPUT");
+            snprintf(qkhelp, sizeof(qkhelp), "HOLD %.12s: KNIFE. LET GO: WEAPON BACK",
+                     bit >= 0 ? pad_name(bit, pb, sizeof(pb)) : "IT");
             r = opt_row("QUICK KNIFE", qkhelp);
             opt_row_value(r, g_bQolQuickKnife ? "ON" : "OFF", 1);
             break;

@@ -494,7 +494,7 @@ extern bool          g_bQolSkipIntros;          // [QoL] SkipIntros          - n
 extern bool          g_bQolAutoSkipDoors;      // [QoL] AutoSkipDoors      - door animations skip themselves
 extern bool          g_bQolQuickSave;          // [QoL] QuickSave          - F5 saves / F7 loads the quick slot
 // Keyboard hotkeys, [Hotkeys] in config.ini, rebindable on OPTIONS > INPUT.
-enum { HK_CRT = 0, HK_FPS, HK_QSAVE, HK_QLOAD, HK_QSLOT_PREV, HK_QSLOT_NEXT, HK_RESET, HK_QKNIFE, HK_COUNT };
+enum { HK_CRT = 0, HK_FPS, HK_QSAVE, HK_QLOAD, HK_QSLOT_PREV, HK_QSLOT_NEXT, HK_RESET, HK_QKNIFE, HK_FULLSCREEN, HK_OPTIONS, HK_COUNT };
 extern unsigned char g_QolHotkeys[HK_COUNT];      // Win32 virtual-key codes (0 = none)
 // A key code no keyboard sends: the pad RESET hotkey injects it, and OnKeyDown treats it
 // as the reset key whatever the keyboard binding is (even NONE).
@@ -504,6 +504,10 @@ extern unsigned char g_QolHotkeys[HK_COUNT];      // Win32 virtual-key codes (0 
 extern short         g_QolPadHotkeys[HK_COUNT];    // pad mask bit, QOL_PADHK_NONE or QOL_PADHK_DEFAULT
 extern bool          g_bQolSkipDialogue;           // [QoL] SkipDialogue - Action / Cancel finishes the text, then skips timed text
 extern bool          g_bQolQuickKnife;             // [QoL] QuickKnife - the QUICK KNIFE hotkey slashes with the knife, then puts the weapon back
+extern bool          g_bQolKnifeHeld;              // the QUICK KNIFE hotkey is down right now (set every main_loop)
+extern int           g_iPadStyle;                  // [Input] PadStyle: 0 auto, 1 xbox, 2 playstation, 3 nintendo - how pad buttons are NAMED (no effect on what they do)
+int  QolPadIsXInputLayout(void);                   // InputSystem.cpp - 1 for the XInput / SDL button order, 0 for a HID (DualShock-order) pad
+extern int           g_qolOptionsRequest;          // frames an "open options" press stays valid (GameLoop takes it when the player can open a menu)
 extern int           g_iQolQkRequest;              // frames a quick-knife press stays valid while the player cannot act yet
 int  QuickKnife_Active(void);                      // PlayerAnimations.cpp - 1 from the knife swap until the weapon is back (no quick save meanwhile)
 int  QolPadL2Bit(void);                            // InputSystem.cpp - the pad bit of L2 (LT) for the connected pad type
@@ -512,6 +516,7 @@ int  QolPadR3Bit(void);
 int  QolPadHotkeyBit(int hotkey);                  // the bit a hotkey is on right now (default resolved), -1 = none
 extern bool          g_bQolRunInBackground;        // [QoL] RunInBackground - keep running while the window is not focused
 extern bool          g_bQolShowFps;                // [QoL] ShowFps         - frame rate counter (hotkey HK_FPS)
+extern int           g_iFmvAspect;                 // [Video] FmvAspect    - 0 = FMV in 4:3 with black bars (original), 1 = stretched to the display
 extern int           g_iPostLive;                  // [Video] LivePostFx    - build the post chain even with both effects off, so CRT / PS1 look toggle live
 extern int           g_iPostDownStart, g_iPostCrtStart;   // the PS1 look as the run started
 extern int           g_iPostScaleBuilt;            // InternalScale the chain was built with (a change needs a restart)
@@ -578,7 +583,7 @@ unsigned int SaveTimestampNow(void);   // SaveLoadScreen.cpp
 // and the "Saturn Mode - DD/MM/YYYY HH:mm" line the save screen shows for a slot.
 unsigned int SaveFileTimestamp(const char* path, const char* buffer, int size);
 void SaveModeTimeText(unsigned int dcGameMode, unsigned int timestamp, char* out, size_t outSize);
-#define SAVE_SLOT_TOTAL              16     // save slots (the original has 8)
+#define SAVE_SLOT_TOTAL              99     // save slots (the original has 8). 99 is the most the two-digit "NN/NN" counter and the quick-save files (savedat100..109) allow
 // Port-only font tint (CLUT row 5, see AddTintSprite): the Saturn save rows.
 #define SAVE_ROW_COLOUR_BLUE         5
 #define MSF2_DC_ADVANCED_HOLD        0x00010000u // bit 16 - ADVANCED* (double ammo)

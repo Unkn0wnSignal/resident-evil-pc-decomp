@@ -38,12 +38,14 @@ yes / no prompt is up.
 
 | Default | Key name | Does |
 |---|---|---|
+| F1 | `OptionsMenu` | opens the in-game options menu (the Select chord still works). Listed first on the INPUT page |
 | F2 | `Crt` | CRT filter on / off, on any screen |
-| F3 | `Fps` | frame-rate counter on / off |
+| F10 | `Fps` | frame-rate counter on / off |
+| F11 | `Fullscreen` | fullscreen / windowed, the same switch as OPTIONS > DISPLAY > WINDOW MODE, applied at once |
 | F5 | `QuickSave` | quick save |
 | F9 | `QuickLoad` | quick load |
-| F6 / F7 | `SlotPrev` / `SlotNext` | previous / next quick slot (1-10, wraps) |
-| none (pad: L2) | `QuickKnife` | slash with the knife, then the weapon is back (needs `QuickKnife=1`) |
+| F7 / F6 | `SlotPrev` / `SlotNext` | slot - / slot + (1-10, wraps) |
+| none (pad: L2) | `QuickKnife` | **hold** for the knife stance, let go for your weapon back (needs `QuickKnife=1`) |
 | F8 | `Reset` | the original's F9: press twice to return to the title (in game) or to exit (title). The prompt names whatever key it is bound to |
 
 On the gamepad (`[PadHotkeys]`, GAMEPAD column on the same rows) **quick save is
@@ -65,9 +67,10 @@ it free for quick knife; B / Circle still runs. A pad layout saved earlier still
 has L2 = Run, and then the quick-knife hotkey stands down (a button a game input
 uses is not a hotkey): press RESET GAMEPAD on OPTIONS > INPUT once.
 
-F1 is the debug menu. F10 is left alone (Windows treats it as the window-menu
-key), F4 is free, and the debug-only tools moved to F11 (texture viewer) and
-F12 (collision overlay) so nothing doubles up. A hotkey only counts while the
+The debug-only tools moved so F1 and F11 could be hotkeys: the debug menu is now **F4**,
+the texture viewer **F3** and the collision overlay **F12**. F10 is a hotkey too: Windows
+sends it as a "system key" and would stall the game in its window-menu mode, so the
+window handler swallows it (`WM_SYSKEYDOWN` / `WM_SYSKEYUP` in `window_proc.cpp`). A hotkey only counts while the
 window has focus. The binding page refuses a key a game input already uses,
 and swaps with another hotkey that has it.
 
@@ -78,12 +81,13 @@ and swaps with another hotkey that has it.
 | `[QoL] SkipIntros=1` (was `SkipLogos`, still read) | Leaves out the Capcom logo movie, the opening movie and PRESS ANY BUTTON. | `LogosScreen.cpp`, `TitleScreen.cpp` |
 | `[QoL] AutoSkipDoors=1` | Door animations skip themselves after the same 10-frame setup the manual skip waits for. Still holds while the room's HD pictures decode. | `DoorSystem.cpp` |
 | `[QoL] QuickSave=1` | Ten quick slots, `savedat100.dat` .. `savedat109.dat` - outside the 16 the save screen lists, so the real save system is untouched. No ink ribbon, does not count as a save, only while the player is in control. Messages: `QUICK SAVED (SLOT 3)`, `QUICK LOADING (SLOT 3)`, `QUICK SLOT 4 (USED / EMPTY)`, `SLOT 4 IS EMPTY`. Off by default. The selected slot is not remembered between runs. | `DebugSaveLoad.cpp` (`QuickSave_Update`) |
-| `[QoL] SkipDialogue=1` | In-engine text (cutscene dialogue and every other message): a press of **Action or Cancel** finishes the page being typed; the next press moves on a timed page break or an auto-dismissing message at once, and still dismisses a wait-for-button one as before. A held button does nothing, so holding RUN when a cutscene starts skips nothing. Also on OPTIONS > GAME. (Contributed by the other agent; merged into v6.) | `Rendering.cpp` (`UpdateMessageDisplay`: `qolSkipPress`, `qolBurst`, states 1, 3, 6) |
+| `[QoL] SkipDialogue=1` | In-engine text (cutscene dialogue and every other message): a press of **Action or Cancel** finishes the page being typed; the next press moves on a timed page break or an auto-dismissing message at once, and still dismisses a wait-for-button one as before. A held button does nothing, so holding RUN when a cutscene starts skips nothing. Also on OPTIONS > GAME. Also ends a cutscene's **voice line** (a fresh press stops it the way the voice finishing would, so the script moves on): intro-style dialogue is mostly voice with no text box, and the script waits for it at opcode 0xF7 (`RoomEvents.cpp`). Line by line, never the whole scene. Untested; if a scene does not wait with 0xF7 the press will not reach it. (Contributed by the other agent; merged into v6 and v9.) | `Rendering.cpp` (`UpdateMessageDisplay`: `qolSkipPress`, `qolBurst`, states 1, 3, 6) |
 | `[QoL] QuickTurn=1` | Hold **Down + Run**: a 180 degree turn in 8 game frames. Not while aiming. | `PlayerAnimations.cpp` |
-| `[QoL] QuickKnife=1` | The QUICK KNIFE hotkey (**L2** on the pad, no key by default) swaps the knife in - the same two calls the pause menu makes (`menu_update_equipped_weapon`, `LoadEquippedWeaponAnimation`) - then drives the game's own knife states by feeding the aim bit and one attack pulse (draw 0x12 -> hold 0x13 -> swing 0x14 -> hold -> holster 0x15), and swaps the previous weapon back. The knife's animation, sound, hit test and auto-aim are the game's. Each swap reads the weapon's files from disk, so expect a short hitch; if the player is hit, a script takes over, or 240 frames pass, the weapon is put back at once. Quick save is refused while it runs. Needs the knife in the inventory (`NO KNIFE` otherwise). Not tried in game yet. | `PlayerAnimations.cpp` (`quick_knife_step`, trigger in `player_input_to_behavior`), `DebugSaveLoad.cpp` (hotkey), `InputSystem.cpp` |
+| `[QoL] QuickKnife=1` | **Hold** the QUICK KNIFE hotkey (**L2** on the pad, no key by default): the knife is swapped in - the same two calls the pause menu makes (`menu_update_equipped_weapon`, `LoadEquippedWeaponAnimation`) - and the aim bit is held for you, so you are in the knife stance: Action slashes, you can turn and lock on. **Let go**: the knife holsters and the previous weapon is swapped back in once you are idle. If you are hit, die, load, or something else takes over, it ends at once and the weapon is put back (a load does not touch the new game's weapon). Each swap reads the weapon's files from disk, so expect a short hitch. Quick save is refused while it runs. Needs the knife in the inventory (`NO KNIFE` otherwise). v1 hooked its per-frame step into `player_dispatch_anim_fn`, which only runs in states 5-7; control (and the knife stance) is state 1, so the step never ran and the sequence wedged - it now runs from `update_player_anim`. Not tried in game yet. | `PlayerAnimations.cpp` (`quick_knife_step`, trigger in `player_input_to_behavior`, hook in `update_player_anim`), `DebugSaveLoad.cpp` (hotkey held flag), `InputSystem.cpp` |
 | `[QoL] RunInBackground=1` | The game keeps running when the window loses focus. Input is ignored meanwhile (keyboard, pad), sounds and an FMV are not paused. | `win32/main.cpp`, `linux/main.cpp`, `window_proc.cpp`, `InputSystem.cpp` (`ReadPadBoth`), `win32/platform.cpp` (`plat_key_state`) |
 | `[QoL] ShowFps=1` | Counts `main_loop` calls - one game tick and one drawn frame each: 30 a second in the game, 60 in menus, whatever the display's refresh. | `DebugSaveLoad.cpp` (`QolOverlay_Draw`) |
 | `[QoL] UnlockAllCostumes=1` | Every outfit whose model file is present is selectable. Nothing is written to `bonus.dat`. | `Bonus.cpp` |
+| `[Video] FmvAspect=0\|1` | How a movie fills the window: 4:3 with black bars (0, the default, the original shape) or stretched to the display (1). Applied when a movie starts. On OPTIONS > DISPLAY (FMV ASPECT). By the other agent; the renderer already keeps the picture 4:3 (`SetAspectLock`), so this only lifts the lock for `1`. **Open:** if movies still look stretched with 0, something else is lifting the lock - send a screenshot with the window size and whether the PS1 look is on. | `VideoPlayback.cpp` (`FmvClose` puts the lock back), `ConfigFile.cpp` |
 | `[Video] Preset=PS1` | Switches `Downsample` and `CRT` on. | `ConfigFile.cpp` |
 | `[Video] LivePostFx=1` | See below. | `MarniDX.cpp`, `MarniDX_GL.cpp` |
 
@@ -139,7 +143,44 @@ saved (`[QoL] Cheats`); the cheats themselves start off every run.
 | ROOM SELECT | Closes OPTIONS and opens the debug menu on its ROOM CHANGE list (in-game menu only): pick a stage and room, ENTER to jump. | action |
 
 All of them work from the in-game menu without a restart; INVINCIBLE and
-INFINITE AMMO are read every frame. With the cheats unlocked the **F1** debug menu
+INFINITE AMMO are read every frame. With the cheats unlocked the **F4** debug menu
 (L1 + R1 on a pad) also opens without `[Debug] EnableDebug=1`, so its inventory,
-flag editor and quick-access entries are available too. F11 / F12 (texture viewer,
+flag editor and quick-access entries are available too. F3 / F12 (texture viewer,
 collision overlay) still need `EnableDebug`.
+
+## OPTIONS > INPUT
+
+* **CONTROLLER** (top row): how the pad buttons are *named* - AUTO, XBOX, PLAYSTATION or
+  NINTENDO (`[Input] PadStyle`, saved). It changes labels only, never what a button does.
+  Each button is named by its physical role: the bottom face button is A / CROSS / B, the
+  right one B / CIRCLE / A, the left one X / SQUARE / Y, the top one Y / TRIANGLE / X;
+  LB RB LT RT / L1 R1 L2 R2 / L R ZL ZR; the stick clicks LS RS / L3 R3 / LS RS; the two
+  centre buttons VIEW MENU / SHARE OPTIONS / - +. AUTO uses Xbox names for an XInput / SDL
+  pad and PlayStation names for a plain HID pad. Replaces the old B2, B3, B12 labels.
+* **DEL / BACKSPACE** clears the selected input or hotkey, in the column the cursor is in -
+  directly on the row, no ENTER first. This now works on the nine original game inputs too.
+* While capturing an original input, pressing a key or button it **already has removes just
+  that one** (so you can drop L2 = RUN and keep B); DEL clears all of them. Press RESET
+  KEYBOARD / RESET GAMEPAD to restore the defaults.
+* The hotkeys are listed in this order: OPEN OPTIONS, CRT, FPS, FULLSCREEN, QUICK SAVE,
+  QUICK LOAD, QUICK SLOT -, QUICK SLOT +, QUICK KNIFE, RESET.
+
+## Items: DISCARD (other agent, merged in v9)
+
+A fourth action in the item menu, for **herbs (red, green, blue and every mix), ink ribbons and
+ammunition** only (`menu_item_discardable` in `MainMenu.cpp`: 0x0B-0x12, 0x2F, 0x43-0x4B; never
+weapons, keys, sprays or anything else; the rocket launcher at 0x0A is not ammunition). Down
+moves to it; Action opens "DISCARD? ACTION: YES CANCEL: NO"; YES removes the whole stack and
+`rearrange_item_slots()` fixes the equipped slot and the slot bitmask. The original action box
+is three baked-in texture rows with no art for a fourth, so the row is printed with the 8x8
+font under the box (`DISCARD_ROW_X/Y/COLOR_*` at the top of the block). **Untested on screen:
+position, colour and layering need a look.** Using a healing item at full health is unchanged
+(still refused).
+
+## Save slots: 99 (other agent, merged in v9)
+
+Real saves are `savedat1.dat` .. `savedat99.dat` (`SAVE_SLOT_TOTAL` in `Globals.h`); the save and
+load screens scroll through them and LEFT / RIGHT jump a page of 8. 99 is the ceiling: the "NN/NN"
+counter is two digits, and the quick saves (`savedat100.dat` .. `savedat109.dat`) must stay outside
+the real range. The files carry no slot number, so there is no other limit. Opening either screen
+reads up to 99 small files (about 2.7 KB each). The title's LOAD GAME test scans all 99.
