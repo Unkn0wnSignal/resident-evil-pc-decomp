@@ -899,13 +899,20 @@ static void SaveKeys(BOOL gameSettings, int gameMode, int regionJpn, int firstGa
             }
             SetValue(kGameKeys[i].section, kGameKeys[i].key, game[i], lines, &count);
         }
-        // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
-        // of its own - SideDef above is the 1997 installer's blob, which the
-        // game reads and writes back but never applies to the live table.
-        if (firstGameKey == 0) {
-            HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
-            SetValue("Input", "PadDef", padHex, lines, &count);
-        }
+    }
+
+    // The gamepad layout: g_JoyRemapTbl[1], 32 little-endian dwords. A key
+    // of its own - SideDef above is the 1997 installer's blob, which the
+    // game reads and writes back but never applies to the live table.
+    // Written by the title menu's full save, as before, AND whenever the layout was
+    // edited (g_bPadLayoutDirty): OPTIONS > INPUT is in the in-game menu too, whose
+    // save and the exit save never wrote it, so a pad layout changed in game was lost
+    // on restart. Not written otherwise: the table can hold the auto-installed
+    // default of whichever pad was plugged in, which must not stick to another pad.
+    if ((gameSettings && firstGameKey == 0) || g_bPadLayoutDirty) {
+        HexEncode((const BYTE*)g_JoyRemapTbl[1], (int)sizeof(g_JoyRemapTbl[1]), padHex);
+        SetValue("Input", "PadDef", padHex, lines, &count);
+        g_bPadLayoutDirty = FALSE;
     }
 
     f = fopen(path, "w");

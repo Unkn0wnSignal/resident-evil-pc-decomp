@@ -1662,6 +1662,7 @@ void UpdateMessageDisplay(void)
         if (qolSkipPress) {
             g_MessageCharTimer = 1;     // the timer below reaches 0 at once
             qolBurst = 600;
+            QolSkip_Note("SKIP: TEXT");
         }
         bVar1 = g_MessageCharTimer;
         g_MessageCharTimer = g_MessageCharTimer - 1;
@@ -1852,7 +1853,7 @@ msg_skip_char:
 
     // === State 3: Post-newline delay ===
     case 3:
-        if (qolSkipPress) g_MessageCharTimer = 1;     // SkipDialogue: end the delay now
+        if (qolSkipPress) { g_MessageCharTimer = 1; QolSkip_Note("SKIP: PAGE"); }     // SkipDialogue: end the delay now
         g_MessageCharTimer = g_MessageCharTimer - 1;
         if (g_MessageCharTimer == 0) {
             g_MessageStateCounter = 1;
@@ -1948,7 +1949,7 @@ msg_skip_char:
 
     // === State 6: Auto-dismiss after timeout ===
     case 6:
-        if (qolSkipPress) g_MessageCharTimer = 1;     // SkipDialogue: dismiss it now
+        if (qolSkipPress) { g_MessageCharTimer = 1; QolSkip_Note("SKIP: AUTO"); }     // SkipDialogue: dismiss it now
         g_MessageCharTimer = g_MessageCharTimer - 1;
         if (g_MessageCharTimer == 0) {
             g_menu_choice_id = g_menu_choice_id & 0x7f;

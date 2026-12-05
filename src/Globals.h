@@ -507,6 +507,9 @@ extern bool          g_bQolQuickKnife;             // [QoL] QuickKnife - the QUI
 extern bool          g_bQolKnifeHeld;              // the QUICK KNIFE hotkey is down right now (set every main_loop)
 extern int           g_iPadStyle;                  // [Input] PadStyle: 0 auto, 1 xbox, 2 playstation, 3 nintendo - how pad buttons are NAMED (no effect on what they do)
 int  QolPadIsXInputLayout(void);                   // InputSystem.cpp - 1 for the XInput / SDL button order, 0 for a HID (DualShock-order) pad
+extern BOOL          g_bPadLayoutDirty;            // the pad layout (g_JoyRemapTbl[1]) was edited: the next config save must write PadDef
+extern int           g_qolSkipConsumed;            // a SkipDialogue path reacted to this frame's press (the trace in QolOverlay_Draw reads it)
+void QolSkip_Note(const char* what);               // DebugSaveLoad.cpp - mark the press as handled; with debug / cheats on, toast what reacted
 extern int           g_qolOptionsRequest;          // frames an "open options" press stays valid (GameLoop takes it when the player can open a menu)
 extern int           g_iQolQkRequest;              // frames a quick-knife press stays valid while the player cannot act yet
 int  QuickKnife_Active(void);                      // PlayerAnimations.cpp - 1 from the knife swap until the weapon is back (no quick save meanwhile)
