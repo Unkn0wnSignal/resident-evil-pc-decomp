@@ -293,9 +293,30 @@ static int   s_fpsFrames = 0;
 static DWORD s_fpsSinceMs = 0;
 static int   s_fpsShown = 0;
 
+// SkipDialogue: a path that reacted to this frame's press calls this. With debug or the
+// cheats unlocked it also says which one (the trace), so a scene that does not skip can be
+// told apart from a setting that is off.
+void QolSkip_Note(const char* what)
+{
+    g_qolSkipConsumed = 1;
+    if (g_debugFeaturesEnabled || g_bCheatsUnlocked) Qol_Toast("%s", what);
+}
+
 void QolOverlay_Draw(void)
 {
     const DWORD now = plat_time_ms();
+
+    // SkipDialogue trace (debug / cheats only): a press that was not in control of the
+    // player and that no skip path handled. Prints the numbers to report: the message
+    // state counter and the message flags.
+    if (g_bQolSkipDialogue && (g_debugFeaturesEnabled || g_bCheatsUnlocked) &&
+        (g_PlayerDpadPressed & 0xC000) != 0 && g_qolSkipConsumed == 0) {
+        const int playerFree = ((g_message_flags & 0x100) != 0) && ((g_message_flags & 0x40) != 0);
+        if (!playerFree) {
+            Qol_Toast("SKIP: NO HANDLER M%d F%04X", (int)g_MessageStateCounter, (unsigned)(g_message_flags & 0xFFFF));
+        }
+    }
+    g_qolSkipConsumed = 0;
 
     s_fpsFrames++;
     if (s_fpsSinceMs == 0) s_fpsSinceMs = now;
@@ -370,6 +391,20 @@ void QolHotkeys_Update(void)
         g_iQolQkRequest--;
     }
     prevKnife = knife;
+
+    // QUICK KNIFE is on but its button is a game input in the saved pad layout (an older
+    // layout has L2 = RUN): the hotkey stands down - say so instead of doing nothing.
+    {
+        static int prevBlocked = 0;
+        const int kbit = QolPadHotkeyBit(HK_QKNIFE);
+        if (g_bQolQuickKnife && !capturing && g_bPadConnected && kbit >= 0 && g_JoyRemapTbl[1][kbit] != 0) {
+            const int down = (read_sidewinder_pad() >> kbit) & 1;
+            if (down && !prevBlocked) Qol_Toast("KNIFE BUTTON IN USE: RESET GAMEPAD");
+            prevBlocked = down;
+        } else {
+            prevBlocked = 0;
+        }
+    }
 
     // FULLSCREEN: the same switch OPTIONS > DISPLAY > WINDOW MODE sets, applied at once.
     const int full = HotkeyDown(HK_FULLSCREEN);

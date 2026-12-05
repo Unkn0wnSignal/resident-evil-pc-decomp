@@ -613,6 +613,18 @@ static int scd_event_state1_anim(void)
 //   0x09 - Deactivate another event
 // ============================================================================
 
+// [QoL] SkipDialogue, event waits: a fresh Action / Cancel press while the player is NOT
+// in control (a cutscene or a message: the same bits game_loop tests before it opens a
+// menu are not both set). In control, scripts keep their timers - a trap, a door - and a
+// press is just a press.
+static int qol_cutscene_skip_press(void)
+{
+    if (!g_bQolSkipDialogue) return 0;
+    if ((g_PlayerDpadPressed & 0xC000) == 0) return 0;
+    const int playerFree = ((g_message_flags & 0x100) != 0) && ((g_message_flags & 0x40) != 0);
+    return !playerFree;
+}
+
 void room_events_check(void)
 {
     int result;
@@ -666,6 +678,7 @@ event_dispatch:
                         ((g_main_state_flags & MSF_VOICE_PLAYING) != 0) &&
                         ((g_PlayerDpadPressed & 0xC000) != 0)) {
                         play_sound_and_voice_effect(2, 0);
+                        QolSkip_Note("SKIP: VOICE");
                     }
                     if (((g_main_state_flags & MSF_VOICE_PLAYING) == 0) &&
                         ((g_menu_choice_id & 0x80) == 0)) {
@@ -681,6 +694,14 @@ event_dispatch:
                     g_pScdEventCurrent->scriptPtr++;
                     // fall through
                 case 0xF9: // Decrement counter
+                    // [QoL] SkipDialogue: this is a timed wait (0xF8 loads N, this counts it
+                    // down once a frame). In a cutscene - the player cannot act - a fresh
+                    // Action / Cancel press ends the wait now, so the gap between two lines
+                    // of dialogue does not outlast the skip. Never a held button.
+                    if (qol_cutscene_skip_press()) {
+                        g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] = 1;
+                        QolSkip_Note("SKIP: WAIT");
+                    }
                     g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth]--;
                     if (g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] == 0) {
                         g_pScdEventCurrent->scriptPtr += 3;
@@ -698,6 +719,11 @@ event_dispatch:
                     goto event_dispatch;
 
                 case 0xFB: // Loop end
+                    // [QoL] SkipDialogue: a counted loop in a cutscene is mostly a wait too.
+                    if (qol_cutscene_skip_press()) {
+                        g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] = 1;
+                        QolSkip_Note("SKIP: LOOP");
+                    }
                     g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth]--;
                     if (g_pScdEventCurrent->counterStack[(signed char)g_pScdEventCurrent->stackDepth] == 0) {
                         g_pScdEventCurrent->scriptPtr++;

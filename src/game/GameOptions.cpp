@@ -1052,6 +1052,7 @@ static void bind_pad(int function, int bit)
     const DWORD previous = g_JoyRemapTbl[1][bit];
     g_JoyRemapTbl[1][bit] = mask;
     if (primary >= 0) g_JoyRemapTbl[1][primary] = previous;
+    g_bPadLayoutDirty = TRUE;
 }
 
 static int capture_any_key_down(void)
@@ -1083,7 +1084,10 @@ static void unbind_pad(int function, int bit)
 {
     const DWORD mask = kFunctions[function].mask;
     for (int b = 0; b < 32; b++) {
-        if (g_JoyRemapTbl[1][b] == mask && (bit < 0 || b == bit)) g_JoyRemapTbl[1][b] = 0;
+        if (g_JoyRemapTbl[1][b] == mask && (bit < 0 || b == bit)) {
+            g_JoyRemapTbl[1][b] = 0;
+            g_bPadLayoutDirty = TRUE;
+        }
     }
 }
 
@@ -1388,6 +1392,7 @@ static void page_input(unsigned int nav)
                 }
                 // ... and the pad hotkeys: L3 quick save, R3 quick load, L2 quick knife, nothing else.
                 for (int h = 0; h < HK_COUNT; h++) g_QolPadHotkeys[h] = QOL_PADHK_DEFAULT;
+                g_bPadLayoutDirty = TRUE;           // a reset is an edit: keep it across a restart
                 opt_sfx(SFX_TITLE_TYPE02);
             } else if (tail == 2) {
                 opt_goto(PAGE_ROOT);
